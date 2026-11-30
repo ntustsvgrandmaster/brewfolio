@@ -9,7 +9,7 @@ V005 新增登入與擁有者權限。`myBeans`、`brews`、`drippers` 的 `owne
 舊資料在首次管理員初始化時認領；尚未認領的 NULL owner 資料對網站使用者不可見。
 `users` 儲存 scrypt 密碼雜湊與角色/啟用狀態；`sessions` 只儲存 Session token 雜湊、
 使用者、CSRF token 與 UTC 到期時間；`auth_login_attempts` 儲存帳號/IP 雜湊 bucket 的登入限制。
-完整流程與 Cookie 規則見 [登入與權限](authentication.md)。MCP 多使用者權限尚未整合。
+完整流程與 Cookie 規則見 [登入與權限](authentication.md)。MCP 以 OAuth 驗證後的身份限制 owner_id；V006 新增客戶端、待授權／授權碼、授權與 token 資料表，均不接受工具指定 user_id。詳見 [MCP OAuth](mcp-oauth.md)。
 
 - 五項感官分數是使用者對「該次沖煮」的主觀強度觀察，不是喜好、品質或豆款的固定屬性。不可加總成好喝程度；高酸、高苦或高甜本身沒有好壞。
 - 感官分數為 1～5 的整數，NULL 代表尚未評分。零不是有效分數。統計應同時提供總紀錄數和實際評分數。

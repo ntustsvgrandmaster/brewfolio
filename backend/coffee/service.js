@@ -52,7 +52,8 @@ function difference(field, left, right) {
     delta: typeof left === 'number' && typeof right === 'number' ? Number((right - left).toPrecision(12)) : null };
 }
 function createCoffeeService(repository) {
-  const meta = () => ({ data_source: repository.mode, fictional_demo_data: repository.mode === 'demo', interpretation });
+  const meta = () => ({ data_source: repository.mode, fictional_demo_data: repository.mode === 'demo',
+    data_scope: repository.mode === 'demo' ? 'fictional_demo' : 'current_oauth_user', interpretation });
   async function get(id) {
     const row = await repository.get(id);
     if (!row) throw new CoffeeError('NOT_FOUND', `找不到沖煮紀錄 #${id}，請確認 ID。`);

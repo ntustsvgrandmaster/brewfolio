@@ -56,4 +56,4 @@ MySQL/TiDB 的 DDL 會隱含提交。V005 已將新增欄位、索引及外鍵�
 
 必須驗收：管理員能看到原有紀錄；新家庭成員登入後清單為空、可保存自己的資料；用他人的紀錄 ID 呼叫 API 得到 404；登出後重新載入不再顯示私人紀錄。桌面與手機版登入、Tab 焦點、管理員頁面、登入與登出已以暫存資料核對。正式 Render HTTPS Cookie、實際 TiDB V005 套用與家庭帳號仍須在部署時驗收。
 
-本輪不改造 MCP 的多使用者權限，也未做完整安全掃描。MCP 是另一個獨立啟動的服務，目前不要把使用真實資料庫的 MCP 暴露給家人或公開網路；Render 此次只啟動網站 `npm start`。
+真實 MCP 已整合網站帳號的 OAuth 與 owner_id 隔離。需 V006 及 `MCP_ENABLED=true` 才啟用；詳見 [MCP OAuth](mcp-oauth.md)。OAuth 授權綁定建立它的網站 Session，登出、改密碼或停用會使相關 token 失效。

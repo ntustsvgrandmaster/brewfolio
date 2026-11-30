@@ -1,6 +1,6 @@
 # Brewfolio MCP：面試 Demo 與 ChatGPT 連接
 
-目前提供三個唯讀 MCP 工具，使用官方 `@modelcontextprotocol/sdk`，支援本機 stdio 與 stateless Streamable HTTP。MCP 回傳資料與計算結果；自然語言理解、工具選擇及推薦由連接的模型負責。本專案沒有內建付費模型呼叫。
+目前提供三個唯讀 MCP 工具，使用官方 `@modelcontextprotocol/sdk`，虛構 demo 支援本機 stdio 與 stateless Streamable HTTP；真實資料僅經網站的 OAuth HTTP `/mcp` 提供，依登入者隔離。MCP 回傳資料與計算結果；自然語言理解、工具選擇及推薦由連接的模型負責。本專案沒有內建付費模型呼叫。
 
 ## 最快驗證：不需要 MySQL 或模型金鑰
 
@@ -129,11 +129,7 @@ stdio 命令範例（請依本機 Node 路徑調整）：
 node /Users/panchin/Downloads/coffee/mcp/start.js --demo
 ```
 
-若連真實 MySQL，移除 `--demo`，並明確提供設定檔路徑：
-
-```sh
-node --env-file=/Users/panchin/Downloads/coffee/.env /Users/panchin/Downloads/coffee/mcp/start.js
-```
+此 stdio 路徑只提供虛構 demo。真實資料改用下方網站 OAuth，不支援移除 `--demo` 直接讀取整個資料庫。
 
 tunnel 的金鑰只在本機安全輸入；不要放進聊天、命令列參數、提交的設定檔或 demo 畫面。
 
@@ -145,7 +141,7 @@ tunnel 的金鑰只在本機安全輸入；不要放進聊天、命令列參數�
 MCP_ALLOWED_HOSTS=your-demo-host.example npm run mcp:demo
 ```
 
-在 ChatGPT 新增自訂 MCP 時輸入完整 `https://your-demo-host.example/mcp`。本範例 hostname 是占位符，不是已部署網址。無驗證的公開 demo 只使用虛構資料；真實資料 HTTP 模式另要求 bearer token，本版沒有 OAuth discovery，不能假設可直接以 ChatGPT 的 OAuth 選項登入。真實資料連接優先採上方私有 stdio tunnel。
+在 ChatGPT 新增自訂 MCP 時輸入完整 `https://your-demo-host.example/mcp`。本範例 hostname 是占位符，不是已部署網址。無驗證的公開 demo 只使用虛構資料。真實資料請使用網站的 OAuth `/mcp`，連線時由本人登入 Brewfolio 並同意唯讀授權；詳見 [MCP OAuth 與個人資料隔離](mcp-oauth.md)。
 
 本次只完成服務端與連接步驟，**尚未建立公開網址、tunnel 或在你的 ChatGPT 帳號實測工具呼叫**。只有 ChatGPT 實際成功呼叫後，才能算端到端連接完成。
 
@@ -171,57 +167,44 @@ MCP_ALLOWED_HOSTS=your-demo-host.example npm run mcp:demo
 
 模型是否遵守這些解讀邊界仍須人工驗收，不能因為工具通訊測試通過就聲稱自然語言驗收已全數通過。
 
-## 改接自己的 MySQL
+## 真實個人資料：網站 OAuth
 
-1. 複製 `.env.example` 為本機 `.env` 並設定連線，勿提交密碼。
-2. 依現有流程執行 `npm run db:migrate`，確認 V003 的 is_finished 已存在；MCP 不會自動修改 schema。
-3. 建議給 MCP 一個只具 SELECT 權限的帳號，在 `.env` 設定 MCP_DB_USER、MCP_DB_PASSWORD；未提供時沿用網站的 DB_USER、DB_PASSWORD。
-4. 執行 stdio：`npm run mcp:start`；或執行檢查：`npm run mcp:check -- --mysql`。
+套用 V006 並在網站環境設定 `MCP_ENABLED=true`、正確的 `APP_ORIGIN`，以 `npm start` 或 `nodemon` 啟動網站。
+MCP 網址為同一網站的 `/mcp`；OAuth discovery、登入及明確同意均由網站提供。
 
-### 使用 nodemon 啟動 HTTP MCP
+MCP 的搜尋、摘要、單筆、比較與注水只會取得 OAuth 登入者的資料，管理員亦相同。
+不接受共用 `MCP_HTTP_TOKEN`、AI 指定 `user_id` 或繞過 OAuth 的真實資料 stdio。
+工具 schema、分頁及資料解讀規則不變。
 
-在專案根目錄（不是 backend 子目錄）執行：
-
-```sh
-cd /Users/panchin/Downloads/coffee
-nodemon --exec "node --env-file=.env" mcp/start.js --http
-```
-
-仍需先設定下方 HTTP 模式要求的 MCP_HTTP_TOKEN。專案的 nodemon.json 只監看 backend、mcp 的程式檔，不會掃描 baddy_work 的 Python 虛擬環境，避免出現 EMFILE（開啟／監看的檔案過多）。修改 .env 後，在 nodemon 輸入 rs 再按 Enter 重新載入。
-
-如果只需要穩定展示，不需要修改程式後自動重啟，也可以直接執行：
+CLI 檢查需先完成該使用者的 OAuth 授權，將短期 access token 放在本機 `MCP_ACCESS_TOKEN` 環境變數，再執行：
 
 ```sh
-node --env-file=.env mcp/start.js --http
+npm run mcp:check -- --mysql --url https://your-site.example/mcp
 ```
 
-這兩個命令的 .env 和 mcp/start.js 都以目前工作目錄解析。切到 backend 後沿用同一命令，會找不到根目錄的設定檔及程式。
+不要把 token 放進聊天、命令列參數、網址或 Git。完整授權流程、撤銷及驗證範圍見 [MCP OAuth](mcp-oauth.md)。
 
-MySQL repository 每次查詢以唯讀、一致性快照交易執行，只有固定 SELECT，SQL 條件全部使用參數，不提供任意 SQL 工具。連線失敗會明確回傳錯誤，不自動改用 demo 冒充真實紀錄。
-
-若確實要用真實資料的 HTTP 模式，在本機環境設定 MCP_HTTP_TOKEN 後執行 `npm run mcp:http`；client 需傳 `Authorization: Bearer ...`。這只是本機／受控整合的共用 token，不是多使用者權限系統或 OAuth。避免把 token 放到網址或提交到 repo。
+獨立 HTTP demo 仍可用 `npm run mcp:demo`，或以 `nodemon --exec "node --env-file=.env" mcp/start.js --demo --http` 啟動。
 
 ## 面試時可以說明的架構與限制
 
 ```text
 ChatGPT／其他 MCP client
-       ↓ stdio 或 Streamable HTTP
+       ↓ demo：stdio／HTTP；真實資料：OAuth HTTP
 MCP server：三個唯讀工具、輸入 schema、工具描述與解讀指引
        ↓
 Coffee service：單位轉換、資料來源標示、缺值處理、配方差異計算
        ↓
-Repository：虛構固定資料，或 MySQL 參數化 SELECT＋唯讀交易
+Repository：虛構固定資料，或綁定 OAuth 登入者的 MySQL 參數化 SELECT＋唯讀交易
 ```
 
-既有網站尚未改用這個 service，這一版先讓 MCP 獨立運作。後續可逐步共用服務層。
+網站 CRUD 仍有獨立 API；真實資料 MCP 共用網站的登入帳號、Session 與 owner_id 規則。
 
-目前沒有多使用者／多租戶隔離、磨豆機管理、向量檢索、外部知識或寫入工具。這些是明確範圍，不應在 demo 宣稱已經完成。
+已加入 OAuth 個人資料隔離。目前沒有磨豆機管理、向量檢索、外部知識或寫入工具。這些是明確範圍，不應在 demo 宣稱已經完成。
 
-## 本次驗證範圍
+## 驗證範圍
 
-- `npm test`：涵蓋既有網站行為與 MCP 工具、資料解讀、SQL 參數化、錯誤處理、HTTP 初始化／發現／呼叫、Host／Origin 與 token 檢查。
-- `npm run mcp:check`：已實際經 stdio 呼叫三個工具。
-- HTTP client 與三個工具可用同一支檢查程式驗證。
-- 已在獨立暫存 MySQL 9.6 套用 V001～V003，驗證 11 組 demo／MySQL 搜尋結果一致、完整配方比較及唯讀交易拒絕寫入。暫存服務與資料已關閉清除；未接觸使用者現有資料庫。一般 npm test 的 SQL 測試仍使用資料庫替身。
-- 尚未連接使用者的實際 MySQL 或確認其連線、資料與部署版本。
-- 尚未完成 ChatGPT 帳號端的連接與自然語言評估。
+- `npm test`：網站行為、MCP 資料解讀、SQL 參數化與唯讀交易、HTTP 工具呼叫、Host/Origin，以及拒絕共用 token。
+- 啟用獨立本機測試 DB 時，實際跑 V001～V006、網站兩帳號登入、OAuth PKCE/consent/token，以及兩帳號並行 MCP 搜尋、摘要、單筆、比較與注水隔離。
+- 包含偽造 user_id/owner_id、他人 ID、錯誤 resource/scope、過期、refresh 重放、撤銷、登出、改密碼及停用帳號。
+- 未在本輪修改正式 TiDB Cloud 或部署；正式 HTTPS 與 ChatGPT 帳號端的連接仍須部署後驗收。

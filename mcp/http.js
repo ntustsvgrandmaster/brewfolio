@@ -1,10 +1,17 @@
 const { createMcpExpressApp } = require('@modelcontextprotocol/sdk/server/express.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
-const { timingSafeEqual } = require('node:crypto');
+const { requireBearerAuth } = require('@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js');
+const { rateLimit } = require('express-rate-limit');
 const { createMcpServer } = require('./server');
+const { ownerForIdentity } = require('./identity');
 
-function createHttpApp(repository, { allowedHosts = [], allowedOrigins = [], token = '', logger = console.error } = {}) {
-  if (repository.mode === 'mysql' && !token) throw new Error('MySQL HTTP 模式需設定 MCP_HTTP_TOKEN；本機 stdio 不需要此 token。');
+function createHttpApp(repository, { allowedHosts = [], allowedOrigins = [], oauth, token, logger = console.error } = {}) {
+  if (token) throw new Error('MCP_HTTP_TOKEN is no longer supported; real data requires per-user OAuth');
+  if (repository.mode !== 'demo' && (!oauth || !(oauth.resource instanceof URL) ||
+      typeof oauth.resourceMetadataUrl !== 'string' || typeof oauth.verifyAccessToken !== 'function' ||
+      typeof repository.forIdentity !== 'function')) {
+    throw new Error('Real MCP data requires OAuth and a per-user repository factory');
+  }
   const app = createMcpExpressApp({ host: '127.0.0.1', ...(allowedHosts.length ? { allowedHosts: ['localhost', '127.0.0.1', '[::1]', ...allowedHosts] } : {}) });
   const origins = new Set(['http://localhost:6274', 'http://127.0.0.1:6274', ...allowedOrigins]);
   app.use((req, res, next) => {
@@ -13,26 +20,28 @@ function createHttpApp(repository, { allowedHosts = [], allowedOrigins = [], tok
     next();
   });
   app.get('/health', (req, res) => res.json({ ok: true, service: 'brewfolio-mcp', data_source: repository.mode, fictional_demo_data: repository.mode === 'demo' }));
-  app.use('/mcp', (req, res, next) => {
-    if (token) {
-      const expected = Buffer.from(`Bearer ${token}`);
-      const supplied = Buffer.from(req.get('authorization') || '');
-      if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
-        return res.status(401).json({ error: 'Unauthorized' });
-      }
-    }
-    next();
-  });
+  app.use('/mcp', rateLimit({windowMs:60000,limit:120,standardHeaders:true,legacyHeaders:false}));
+  if (repository.mode !== 'demo') {
+    app.use('/mcp', requireBearerAuth({ verifier: oauth, requiredScopes: ['coffee:read'],
+      expectedResource: oauth.resource, resourceMetadataUrl: oauth.resourceMetadataUrl }));
+    app.use('/mcp', (req, res, next) => {
+      try { ownerForIdentity(req.auth?.extra?.identity); next(); }
+      catch { res.status(401).json({ error: 'invalid_token' }); }
+    });
+  }
   app.post('/mcp', async (req, res) => {
-    const server = createMcpServer(repository, { logger });
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    res.on('close', () => { server.close().catch(() => {}); });
+    let server;
     try {
+      // Never mutate a shared repository's owner. Each request gets an immutable identity-bound view.
+      const scoped = repository.mode === 'demo' ? repository : repository.forIdentity(req.auth.extra.identity);
+      server = createMcpServer(scoped, { logger });
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+      res.on('close', () => { server.close().catch(() => {}); });
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
     } catch (error) {
       logger(`[brewfolio] HTTP failed: ${error.code || error.name || 'Error'}`);
-      await server.close().catch(() => {});
+      await server?.close().catch(() => {});
       if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error' }, id: null });
     }
   });

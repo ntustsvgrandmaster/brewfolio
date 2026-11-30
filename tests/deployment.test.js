@@ -15,7 +15,7 @@ test('網站使用指定 PORT，資料庫不可用時健康檢查與前端仍可
   const child = spawn(process.execPath, ['backend/server.js'], {
     cwd: path.join(__dirname, '..'),
     env: {
-      ...process.env, PORT: String(port),
+      ...process.env, PORT: String(port), MCP_ENABLED:'false',
       DB_HOST: '127.0.0.1', DB_PORT: '1', DB_USER: 'health-check',
       DB_PASSWORD: '', DB_NAME: 'unreachable_health_check', DB_SSL: 'false', DB_SSL_CA: '',
     },

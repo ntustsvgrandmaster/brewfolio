@@ -1,0 +1,211 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const http=require('node:http');
+const {once}=require('node:events');
+const {randomBytes,createHash}=require('node:crypto');
+const mysql=require('mysql2/promise');
+const {Client}=require('@modelcontextprotocol/sdk/client/index.js');
+const {StreamableHTTPClientTransport}=require('@modelcontextprotocol/sdk/client/streamableHttp.js');
+const {createApp}=require('../backend/app');
+const {migrate}=require('../database/migrate');
+const {bootstrapAdmin}=require('../scripts/bootstrap-admin');
+const hash=value=>createHash('sha256').update(value).digest('hex');
+
+test('OAuth 驗證身份決定所有 MCP 個人資料範圍',{
+  skip:!process.env.AUTH_TEST_MYSQL_SOCKET && !process.env.AUTH_TEST_MYSQL_PORT,timeout:90000,
+},async t=>{
+  const socketPath=process.env.AUTH_TEST_MYSQL_SOCKET;
+  if(socketPath) assert.match(socketPath,/^\/private\/tmp\/coffee-auth-mysql-[^/]+\/mysql\.sock$/);
+  const port=Number(process.env.AUTH_TEST_MYSQL_PORT);
+  if(!socketPath) assert.ok(Number.isInteger(port)&&port>=1024&&port<=65535);
+  const config={...(socketPath?{socketPath}:{host:'127.0.0.1',port}),user:'root',password:''};
+  const root=await mysql.createConnection(config), db=`coffee_oauth_test_${randomBytes(8).toString('hex')}`;
+  await root.query(`CREATE DATABASE ${db}`);
+  const pool=mysql.createPool({...config,database:db,connectionLimit:8});
+  const server=http.createServer();server.listen(0,'127.0.0.1');await once(server,'listening');
+  const base=`http://127.0.0.1:${server.address().port}`;
+  server.on('request',createApp({pool,env:{APP_ORIGIN:base,MCP_ENABLED:'true'}}));
+  t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await pool.end();await root.query(`DROP DATABASE ${db}`);await root.end();});
+  const conn=await pool.getConnection();await migrate(conn);
+  const password='OAuth-local-test-password-123!';
+  await bootstrapAdmin(conn,{username:'admin',password,displayName:'管理員'});conn.release();
+  async function api(path,method='GET',data,session){
+    const res=await fetch(base+path,{method,redirect:'manual',headers:{'Content-Type':'application/json','X-Requested-With':'coffee',Origin:base,
+      ...(session?{Cookie:session.cookie,'X-CSRF-Token':session.csrf}:{})},...(data===undefined?{}:{body:JSON.stringify(data)})});
+    return {status:res.status,data:await res.json(),cookie:res.headers.get('set-cookie'),headers:res.headers};
+  }
+  async function register(username){
+    const result=await api('/api/auth/register','POST',{username,password,confirm_password:password,display_name:username});
+    assert.equal(result.status,201);return {id:result.data.user.id,cookie:result.cookie.split(';')[0],csrf:result.data.csrf_token};
+  }
+  const alice=await register('alice'), bob=await register('bob');
+  const adminLogin=await api('/api/auth/login','POST',{username:'admin',password});
+  const admin={id:1,cookie:adminLogin.cookie.split(';')[0],csrf:adminLogin.data.csrf_token};
+  async function seed(session,label){
+    const bean=(await api('/api/beans','POST',{beans_name:label+'_BEAN'},session)).data.id;
+    await api('/api/beans','POST',{beans_name:label+'_UNUSED'},session);
+    const first=await api('/api/brews','POST',{brew:{H_I:'I',bean_id:bean,notes:label+'_NOTES',aroma:4},pours:[{pour_order:0,volume_ml:40,duration_s:10}]},session);
+    const second=await api('/api/brews','POST',{brew:{H_I:'I',bean_id:bean,source_brew_id:first.data.id,notes:label+'_SECOND',aroma:5},pours:[{pour_order:0,volume_ml:70,duration_s:20}]},session);
+    assert.equal(first.status,200);assert.equal(second.status,200);return {bean,first:first.data.id,second:second.data.id};
+  }
+  const a=await seed(alice,'ALICE'),b=await seed(bob,'BOB'),ad=await seed(admin,'ADMIN');
+  await pool.query("INSERT INTO brews(H_I,notes,owner_id) VALUES ('H','UNCLAIMED_PRIVATE',NULL)");
+  const registration=await api('/register','POST',{client_name:'MCP test client',redirect_uris:['http://127.0.0.1:9999/callback'],
+    grant_types:['authorization_code','refresh_token'],response_types:['code'],token_endpoint_auth_method:'none',scope:'coffee:read'});
+  assert.equal(registration.status,201);
+  const client=registration.data;
+  async function tokenRequest(data){
+    const res=await fetch(base+'/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(data)});
+    return {status:res.status,data:await res.json()};
+  }
+  async function begin(session,overrides={},oauthClient=client){
+    const verifier=randomBytes(32).toString('base64url');
+    const params={response_type:'code',client_id:oauthClient.client_id,redirect_uri:oauthClient.redirect_uris[0],scope:'coffee:read',state:'bound-state',
+      resource:base+'/mcp',code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256',...overrides};
+    const response=await fetch(base+'/authorize?'+new URLSearchParams(params),{redirect:'manual',headers:session?{Cookie:session.cookie}:{}});
+    return {response,verifier,params,client:oauthClient};
+  }
+  async function approve(start,session,decision='allow',extra={}){
+    assert.equal(start.response.status,302);
+    const consent=new URL(start.response.headers.get('location'),base);
+    assert.equal(consent.pathname,'/oauth/consent');
+    const res=await fetch(consent,{headers:{Cookie:session.cookie}});
+    assert.equal(res.status,200);
+    const page=await res.text();assert.ok(page.includes('唯讀'));assert.ok(page.includes('不能讀取其他人'));
+    const csrf=page.match(/name="csrf" value="([^"]+)"/)[1];
+    const approved=await fetch(base+'/oauth/consent',{method:'POST',redirect:'manual',
+      headers:{Cookie:session.cookie,Origin:base,'Content-Type':'application/x-www-form-urlencoded'},
+      body:new URLSearchParams({request:consent.searchParams.get('request'),csrf,decision,...extra})});
+    assert.equal(approved.status,303);
+    const callback=new URL(approved.headers.get('location'));
+    assert.equal(callback.searchParams.get('state'),'bound-state');assert.equal(callback.searchParams.get('iss'),base+'/');
+    return {callback,request:consent.searchParams.get('request')};
+  }
+  async function authorize(session,oauthClient=client,extra={}){
+    const start=await begin(session,{},oauthClient),{callback}=await approve(start,session,'allow',extra);
+    const result=await tokenRequest({grant_type:'authorization_code',code:callback.searchParams.get('code'),code_verifier:start.verifier,
+      client_id:oauthClient.client_id,redirect_uri:oauthClient.redirect_uris[0],resource:base+'/mcp',...(oauthClient.client_secret?{client_secret:oauthClient.client_secret}:{})});
+    assert.equal(result.status,200,JSON.stringify(result.data));return result.data;
+  }
+  async function mcp(tokens,extraHeaders={}){
+    const connection=new Client({name:'owner-isolation-test',version:'1.0.0'});
+    t.after(()=>connection.close());
+    await connection.connect(new StreamableHTTPClientTransport(new URL(base+'/mcp'),{requestInit:{headers:{Authorization:'Bearer '+tokens.access_token,...extraHeaders}}}));
+    return connection;
+  }
+  const call=(connection,name,args)=>connection.callTool({name,arguments:args});
+  async function status(token){
+    const res=await fetch(base+'/mcp',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream',...(token?{Authorization:'Bearer '+token}:{})},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list',params:{}})});await res.text();return res.status;
+  }
+  let aliceTokens,bobTokens,aliceMcp,bobMcp;
+  await t.test('OAuth discovery、PKCE、登入及明確同意後才發 token',async()=>{
+    const prm=await (await fetch(base+'/.well-known/oauth-protected-resource/mcp')).json();
+    assert.equal(prm.resource,base+'/mcp');assert.deepEqual(prm.scopes_supported,['coffee:read']);
+    const metadata=await (await fetch(base+'/.well-known/oauth-authorization-server')).json();
+    assert.deepEqual(metadata.code_challenge_methods_supported,['S256']);
+    const missing=await fetch(base+'/mcp',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    assert.equal(missing.status,401);assert.ok(missing.headers.get('www-authenticate').includes('resource_metadata='));
+    const loggedOut=await begin(null);assert.ok(loggedOut.response.headers.get('location').startsWith('/?return_to='));
+    aliceTokens=await authorize(alice,client,{user_id:String(bob.id),owner_id:String(bob.id)});bobTokens=await authorize(bob);
+    assert.notEqual(aliceTokens.access_token,bobTokens.access_token);
+    const [[stored]]=await pool.query('SELECT token_hash FROM oauth_tokens WHERE token_hash=?',[hash(aliceTokens.access_token)]);
+    assert.equal(stored.token_hash,hash(aliceTokens.access_token));assert.notEqual(stored.token_hash,aliceTokens.access_token);
+    aliceMcp=await mcp(aliceTokens,{'X-User-Id':String(bob.id),'X-Owner-Id':String(bob.id)});bobMcp=await mcp(bobTokens);
+  });
+  await t.test('並行搜尋、豆款摘要、總數及分頁只含自己，admin 也沒有全域讀取',async()=>{
+    const [ar,br]=await Promise.all([call(aliceMcp,'search_brews',{}),call(bobMcp,'search_brews',{})]);
+    for(const [result,own,other] of [[ar,a,'BOB'],[br,b,'ALICE']]){
+      assert.notEqual(result.isError,true);assert.equal(result.structuredContent.total_matching_brews,2);
+      assert.deepEqual(result.structuredContent.brews.map(row=>row.id).sort((a,b)=>a-b),[own.first,own.second]);
+      assert.equal(result.structuredContent.beans.length,2);assert.ok(!JSON.stringify(result).includes(other));
+      assert.ok(!JSON.stringify(result).includes('UNCLAIMED_PRIVATE'));
+    }
+    const adminMcp=await mcp(await authorize(admin));
+    const adminResult=await call(adminMcp,'search_brews',{});assert.equal(adminResult.structuredContent.total_matching_brews,2);
+    assert.ok(adminResult.structuredContent.brews.every(row=>[ad.first,ad.second].includes(row.id)));
+    const filtered=await call(aliceMcp,'search_brews',{bean_id:b.bean});assert.equal(filtered.structuredContent.total_matching_brews,0);assert.deepEqual(filtered.structuredContent.beans,[]);
+    const first=await call(aliceMcp,'search_brews',{limit:1});assert.equal(first.structuredContent.total_matching_brews,2);assert.equal(first.structuredContent.has_more,true);
+    const next=await call(aliceMcp,'search_brews',{limit:1,offset:1});assert.notEqual(first.structuredContent.brews[0].id,next.structuredContent.brews[0].id);
+  });
+  await t.test('單筆、注水及比較拒絕他人 ID，工具參數無法指定身份',async()=>{
+    const own=await call(aliceMcp,'get_brew',{brew_id:a.first});assert.equal(own.structuredContent.brew.pours[0].volume_ml,40);
+    assert.match(own.structuredContent.brew.brewed_at_local,/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    const compare=await call(aliceMcp,'compare_brews',{left_brew_id:a.first,right_brew_id:a.second});assert.notEqual(compare.isError,true);
+    for(const [tool,args] of [
+      ['get_brew',{brew_id:b.first}],['get_brew',{brew_id:2147483647}],
+      ['compare_brews',{left_brew_id:a.first,right_brew_id:b.first}],['compare_brews',{left_brew_id:b.first,right_brew_id:a.first}],
+      ['compare_brews',{left_brew_id:b.first,right_brew_id:b.second}],
+      ['search_brews',{owner_id:bob.id}],['get_brew',{brew_id:b.first,user_id:bob.id}],
+      ['compare_brews',{left_brew_id:a.first,right_brew_id:b.first,owner_id:bob.id}],
+    ]){
+      const result=await call(aliceMcp,tool,args);assert.equal(result.isError,true,tool);
+      assert.ok(!JSON.stringify(result).includes('BOB_NOTES'));assert.ok(!result.structuredContent?.left);
+    }
+    await pool.query('UPDATE brews SET bean_id=?,source_brew_id=? WHERE id=?',[b.bean,b.first,a.first]);
+    const broken=await call(aliceMcp,'get_brew',{brew_id:a.first});
+    assert.equal(broken.structuredContent.brew.bean.id,null);assert.equal(broken.structuredContent.brew.source_brew_id,null);
+    assert.ok(!JSON.stringify(broken).includes('BOB_BEAN'));
+    await pool.query('UPDATE brews SET bean_id=?,source_brew_id=NULL WHERE id=?',[a.bean,a.first]);
+    const {tools}=await aliceMcp.listTools();for(const tool of tools){assert.ok(!tool.inputSchema.properties.owner_id);assert.ok(!tool.inputSchema.properties.user_id);}
+  });
+  await t.test('拒絕錯誤 audience、scope、過期、共用 token 與跨 client 交換',async()=>{
+    for(const value of [undefined,'test-only-shared-token',randomBytes(32).toString('hex')]) assert.equal(await status(value),401);
+    const badResource=await begin(alice,{resource:'https://elsewhere.example/mcp'});assert.ok(new URL(badResource.response.headers.get('location')).searchParams.get('error'));
+    const badRedirect=await begin(alice,{redirect_uri:'https://evil.example/callback'});assert.equal(badRedirect.response.status,400);
+    const wrongScope=await begin(alice,{scope:'admin:all'});assert.equal(new URL(wrongScope.response.headers.get('location')).searchParams.get('error'),'invalid_scope');
+    const plain=await begin(alice,{code_challenge_method:'plain'});assert.ok(new URL(plain.response.headers.get('location')).searchParams.get('error'));
+    const start=await begin(alice),{callback}=await approve(start,alice);
+    const body={grant_type:'authorization_code',client_id:client.client_id,code:callback.searchParams.get('code'),redirect_uri:client.redirect_uris[0],resource:base+'/mcp'};
+    assert.equal((await tokenRequest({...body,code_verifier:randomBytes(32).toString('base64url')})).status,400);
+    assert.equal((await tokenRequest({...body,code_verifier:start.verifier,resource:'https://evil.example/mcp'})).status,400);
+    const valid=await tokenRequest({...body,code_verifier:start.verifier});assert.equal(valid.status,200);
+    assert.equal((await tokenRequest({...body,code_verifier:start.verifier})).status,400);
+    const [[grant]]=await pool.query('SELECT grant_id FROM oauth_tokens WHERE token_hash=?',[hash(valid.data.access_token)]);
+    await pool.query("UPDATE oauth_grants SET resource='https://evil.example/mcp' WHERE id=?",[grant.grant_id]);assert.equal(await status(valid.data.access_token),401);
+    await pool.query("UPDATE oauth_grants SET resource=?,scope='admin:all' WHERE id=?",[base+'/mcp',grant.grant_id]);assert.equal(await status(valid.data.access_token),401);
+    await pool.query("UPDATE oauth_grants SET scope='coffee:read' WHERE id=?",[grant.grant_id]);
+    await pool.query('UPDATE oauth_tokens SET expires_at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 MINUTE) WHERE token_hash=?',[hash(valid.data.access_token)]);assert.equal(await status(valid.data.access_token),401);
+    const denied=await approve(await begin(alice),alice,'deny');assert.equal(denied.callback.searchParams.get('error'),'access_denied');assert.equal(denied.callback.searchParams.get('code'),null);
+  });
+  await t.test('同意請求綁定登入者與 CSRF，不接受另一帳號接手',async()=>{
+    const start=await begin(alice),url=new URL(start.response.headers.get('location'),base);
+    assert.equal((await fetch(url,{headers:{Cookie:bob.cookie}})).status,404);
+    const body={request:url.searchParams.get('request'),decision:'allow',csrf:alice.csrf};
+    const response=await fetch(base+'/oauth/consent',{method:'POST',headers:{Cookie:alice.cookie,Origin:'https://evil.example','Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)});
+    assert.equal(response.status,403);
+    const wrong=await fetch(base+'/oauth/consent',{method:'POST',headers:{Cookie:alice.cookie,Origin:base,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({...body,csrf:'wrong'})});assert.equal(wrong.status,403);
+  });
+  await t.test('Refresh 輪替及重放、client 撤銷、使用者撤銷只影響自己的授權',async()=>{
+    const original=await authorize(alice);
+    const refresh={grant_type:'refresh_token',client_id:client.client_id,resource:base+'/mcp',refresh_token:original.refresh_token};
+    const rotated=await tokenRequest(refresh);assert.equal(rotated.status,200);assert.notEqual(rotated.data.refresh_token,original.refresh_token);
+    assert.equal((await tokenRequest(refresh)).status,400);assert.equal(await status(rotated.data.access_token),401);
+    const revocable=await authorize(alice);
+    const revoked=await fetch(base+'/revoke',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:client.client_id,token:revocable.access_token})});assert.equal(revoked.status,200);assert.equal(await status(revocable.access_token),401);
+    assert.equal((await api('/api/auth/mcp/revoke-all','POST',{},alice)).status,200);
+    assert.equal(await status(aliceTokens.access_token),401);assert.equal(await status(bobTokens.access_token),200);
+  });
+  await t.test('機密 client 的 secret 只存雜湊，不能省略或用另一 client 交換 code',async()=>{
+    const created=await api('/register','POST',{client_name:'confidential',redirect_uris:['https://client.example/callback'],grant_types:['authorization_code','refresh_token'],response_types:['code'],token_endpoint_auth_method:'client_secret_post'});
+    assert.equal(created.status,201);const confidential=created.data;
+    const [[stored]]=await pool.query('SELECT metadata,secret_hash FROM oauth_clients WHERE client_id=?',[confidential.client_id]);
+    assert.equal(stored.secret_hash,hash(confidential.client_secret));assert.ok(!JSON.stringify(stored.metadata).includes(confidential.client_secret));
+    const start=await begin(bob,{},confidential),{callback}=await approve(start,bob);
+    const body={grant_type:'authorization_code',client_id:confidential.client_id,code:callback.searchParams.get('code'),code_verifier:start.verifier,redirect_uri:confidential.redirect_uris[0],resource:base+'/mcp'};
+    assert.equal((await tokenRequest(body)).status,401);
+    assert.equal((await tokenRequest({...body,client_id:client.client_id})).status,400);
+    assert.equal((await tokenRequest({...body,client_secret:confidential.client_secret})).status,200);
+  });
+  await t.test('網站登出、變更密碼與停用帳號撤銷 OAuth，不會在重新啟用後復活',async()=>{
+    const grant=await authorize(alice);
+    assert.equal((await api('/api/auth/logout','POST',{},alice)).status,200);assert.equal(await status(grant.access_token),401);
+    const bobGrant=await authorize(bob);
+    assert.equal((await api('/api/auth/password','POST',{current_password:password,new_password:'Changed-OAuth-password-456!',confirm_password:'Changed-OAuth-password-456!'},bob)).status,200);
+    assert.equal(await status(bobGrant.access_token),401);
+    const login=await api('/api/auth/login','POST',{username:'bob',password:'Changed-OAuth-password-456!'});
+    const session={cookie:login.cookie.split(';')[0],csrf:login.data.csrf_token};const finalGrant=await authorize(session);
+    assert.equal((await api(`/api/admin/users/${bob.id}`,'PATCH',{active:false},admin)).status,200);assert.equal(await status(finalGrant.access_token),401);
+    assert.equal((await api(`/api/admin/users/${bob.id}`,'PATCH',{active:true},admin)).status,200);assert.equal(await status(finalGrant.access_token),401);
+  });
+});

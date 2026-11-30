@@ -23,7 +23,7 @@
 | 位置 | 規則與判斷依據 |
 | --- | --- |
 | backend/app.js 的 express() | `express-check-csurf-middleware-usage` 無法辨識自訂封裝。實際由 installAuth 對所有已登入寫入檢查 Session 中的 CSRF token、Origin 及 Sec-Fetch-Site；登入/註冊要求 JSON 和自訂 header。整合測試包含缺少 CSRF、惡意 Origin 等拒絕案例。 |
-| backend/coffee/repository.js 的 private query helper | `node-mysql-sqli` 看到 SQL 經函式參數傳入。呼叫者只有模組內 search/get 的固定 SQL 與 sqlFilters 產生的固定條件，所有搜尋值另用參數傳入；沒有對外開放任意 SQL。仍須在更動呼叫者時重新檢查。這不代表 MCP 已具備多使用者權限。 |
+| backend/coffee/repository.js 的 private query helper | `node-mysql-sqli` 看到 SQL 經函式參數傳入。呼叫者只有模組內 search/get 的固定 SQL 與 sqlFilters 產生的固定條件，所有搜尋值另用參數傳入；沒有對外開放任意 SQL。仍須在更動呼叫者時重新檢查。現已額外綁定經 OAuth 驗證的不可變身份，所有 SQL 都限制 owner_id，相關測試見 MCP OAuth 文件。 |
 | scripts/db-check.js 的 local select helper | `node-mysql-sqli` 看到 SQL 經函式參數傳入。只有本地固定 SELECT 與經 connection.escapeId 引用的資料表 metadata identifier，沒有 HTTP 請求或使用者 SQL 輸入。 |
 
 每個例外只作用於指定規則的單一行，程式旁有理由；沒有停用整類 SQL/CSRF 規則。
@@ -45,10 +45,24 @@ npm run check:deploy
 
 ## GitHub 與 Render
 
-`.github/workflows/security.yml` 推送至 GitHub 後，會在 PR、main/master 的 push 或手動觸發時執行 Semgrep，以及使用獨立 MySQL 8 的完整測試。規則有問題時檢查會失敗。GitHub Actions 本輪尚未在遠端執行，需推送後確認。
+`.github/workflows/security.yml` 推送至 GitHub 後，會在 PR、main/master 的 push 或手動觸發時執行 Semgrep，以及使用獨立 MySQL 8 的完整測試。規則有問題時檢查會失敗。每次推送後仍須確認對應提交的 GitHub Actions 結果。
 
-Render 的 Auto Deploy 應選 **After CI Checks Pass**，才會等待上述檢查成功後部署。只加 workflow 不會自動改變 Render 現有設定；本輪未修改 Render 或推送程式。若使用分支保護，將 Security and tests 的兩個 job 設為必要檢查。
+Render 的 Auto Deploy 應選 **After CI Checks Pass**，才會等待上述檢查成功後部署。只加 workflow 或推送程式不會改變 Render 現有設定。若使用分支保護，將 Security and tests 的兩個 job 設為必要檢查。
 
 掃描會排除 `.env*`、node_modules、測試 fixture、建置輸出、產生圖片、資料庫備份及 `.security/`。它會掃描目前未被忽略的程式，包括尚未提交的新檔；不只檢查已提交版本。測試 fixture 改由測試驗證，不能把應用程式移進排除目錄來躲避掃描。
 
-Semgrep 靜態掃描不代表沒有漏洞，也不取代套件漏洞稽核、真實 Render HTTPS 驗收、MCP 多使用者權限整合或人工審查。本輪沒有重做 MCP 權限、部署網站或改動雲端資料。
+Semgrep 靜態掃描不代表沒有漏洞，也不取代套件漏洞稽核、真實 Render HTTPS 驗收、人工審查或部署後 OAuth 驗收。MCP 權限整合與後續安全檢查見 [MCP OAuth](mcp-oauth.md)；本地實作不代表已部署。
+
+## MCP OAuth 身份與資料隔離檢查（2026-11-30）
+
+新增網站帳號 OAuth Code + PKCE、明確同意頁及逐請求 owner 綁定，停用共用 token 與真實資料 stdio 入口。搜尋、摘要、單筆、比較與注水全部依 token 對應的網站帳號隔離；不接受 AI 指定 user_id。Token、code 與 client secret 只存雜湊，支援輪替、撤銷及網站 Session 連動失效。
+
+最後執行 `npm run check:deploy`：71 項通過、0 失敗、0 跳過，含獨立本機 MySQL + HTTP OAuth / MCP 的跨帳號拒絕案例。Semgrep 為 288 條規則、51 檔案、0 警示、0 解析錯誤；沒有新增掃描例外。本輪沒有推送、套用正式 TiDB migration 或部署至 Render，後續正式連接驗收見 MCP OAuth 文件。
+
+## TiDB 儲存紀錄相容性修正（2026-11-30）
+
+TiDB v8.5.3 serverless 對原本的 `SELECT ... FOR SHARE` 回傳 `ER_NOT_SUPPORTED_YET`（1235），使選擇豆款、濾杯或來源後的儲存失敗。改為 MySQL / TiDB 均支援的 `FOR UPDATE`，保留交易及 owner_id 檢查；濾杯補記、豆款刪除檢查也一併修正。沒有用忽略共享鎖或移除權限檢查來迴避問題。儲存失敗只將固定操作名稱與錯誤代碼記錄至伺服器，不記錄 SQL、參數、備註或憑證，瀏覽器仍回傳通用錯誤。
+
+以正式 TiDB 的唯讀 metadata 確認 V001～V005 已套用、V006 尚未套用；原語法的 EXPLAIN 重現錯誤，修正後 9 個鎖定查詢的 EXPLAIN 全數通過。這些查驗沒有執行雲端寫入。獨立本機 DB + HTTP 回歸測試涵蓋只有 V005 的新註冊帳號，建立豆款與濾杯後新增、沿用、編輯沖煮與注水，以及刪除未使用豆款；測試另模擬 TiDB 拒絕共享鎖語法。完整 `npm run check:deploy` 為 74 項通過、0 失敗、0 跳過，Semgrep 0 警示、0 解析錯誤，沒有新增掃描例外。
+
+此修正不需新 migration，V006 僅供 MCP OAuth。Render 尚需部署此版本，再以測試帳號驗收實際儲存；本輪沒有推送或部署。

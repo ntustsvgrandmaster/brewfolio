@@ -1,5 +1,6 @@
 const mysql = require('mysql2/promise');
 const { databaseConfig } = require('../db-config');
+const { ownerForIdentity } = require('../../mcp/identity');
 const fixtures = require('./demo-data');
 const { sqlFilters, beanMatches, baseMatches, refinementMatches } = require('./search');
 
@@ -36,7 +37,9 @@ function createDemoRepository() {
   };
 }
 
-function createMysqlRepository(env = process.env, injectedPool) {
+function createMysqlRepository(env = process.env, injectedPool, identity) {
+  // No environment variable, tool argument, client ID or admin role can choose this owner.
+  const ownerId = ownerForIdentity(identity);
   const pool = injectedPool || mysql.createPool({
     ...databaseConfig(env),
     user: env.MCP_DB_USER || env.DB_USER || 'root', password: env.MCP_DB_PASSWORD ?? env.DB_PASSWORD ?? '',
@@ -44,7 +47,10 @@ function createMysqlRepository(env = process.env, injectedPool) {
     waitForConnections: true, queueLimit: 20, dateStrings: true,
   });
   const select = `b.*, mb.id AS master_id, mb.beans_name AS master_name,
-    mb.process AS master_process, mb.roast_level AS master_roast, mb.is_finished AS master_finished`;
+    mb.process AS master_process, mb.roast_level AS master_roast, mb.is_finished AS master_finished,
+    CASE WHEN source.owner_id = b.owner_id THEN b.source_brew_id ELSE NULL END AS source_brew_id`;
+  const from = `FROM brews b LEFT JOIN myBeans mb ON mb.id = b.bean_id AND mb.owner_id = b.owner_id
+    LEFT JOIN brews source ON source.id = b.source_brew_id AND source.owner_id = b.owner_id`;
   // Each operation uses a consistent read-only snapshot. No INSERT/UPDATE/DELETE is exposed.
   async function read(callback) {
     const conn = await pool.getConnection();
@@ -52,7 +58,7 @@ function createMysqlRepository(env = process.env, injectedPool) {
       await conn.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       await conn.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
       // Private callbacks supply fixed SQL fragments; all search input is passed separately in params.
-      const query = async (sql, params = []) => (await conn.query({ sql, timeout: 10000 }, params))[0]; // nosemgrep: javascript.lang.security.audit.sqli.node-mysql-sqli.node-mysql-sqli
+      const query = async (sql, params = []) => (await conn.query({ sql, timeout: 10000, dateStrings: true }, params))[0]; // nosemgrep: javascript.lang.security.audit.sqli.node-mysql-sqli.node-mysql-sqli
       const result = await callback(query);
       await conn.commit();
       return result;
@@ -66,10 +72,9 @@ function createMysqlRepository(env = process.env, injectedPool) {
     async search(filters) {
       return read(async query => {
         const f = sqlFilters(filters);
-        const conditions = [...f.bean, ...f.base, ...f.match];
-        const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-        const params = [...f.beanParams, ...f.baseParams, ...f.matchParams];
-        const from = 'FROM brews b LEFT JOIN myBeans mb ON mb.id = b.bean_id';
+        const conditions = ['b.owner_id = ?', ...f.bean, ...f.base, ...f.match];
+        const where = `WHERE ${conditions.join(' AND ')}`;
+        const params = [ownerId, ...f.beanParams, ...f.baseParams, ...f.matchParams];
         const [count] = await query(`SELECT COUNT(*) AS total ${from} ${where}`, params);
         const rows = await query(`SELECT ${select} ${from} ${where}
           ORDER BY b.brewed_at DESC, b.id DESC LIMIT ? OFFSET ?`, [...params, filters.limit, filters.offset]);
@@ -79,27 +84,28 @@ function createMysqlRepository(env = process.env, injectedPool) {
           COALESCE(SUM(b.aroma >= 4), 0) AS aroma_at_least_4_count,
           COALESCE(SUM(b.starred = 1), 0) AS starred_count,
           SUM(CASE WHEN ${matching} THEN 1 ELSE 0 END) AS matching_count
-          FROM myBeans mb LEFT JOIN brews b ON b.bean_id = mb.id ${f.base.length ? `AND ${f.base.join(' AND ')}` : ''}
-          ${f.bean.length ? `WHERE ${f.bean.join(' AND ')}` : ''}
+          FROM myBeans mb LEFT JOIN brews b ON b.bean_id = mb.id AND b.owner_id = mb.owner_id ${f.base.length ? `AND ${f.base.join(' AND ')}` : ''}
+          WHERE mb.owner_id = ? ${f.bean.length ? `AND ${f.bean.join(' AND ')}` : ''}
           GROUP BY mb.id, mb.beans_name, mb.process, mb.roast_level, mb.is_finished
-          ORDER BY mb.id LIMIT 101`, [...f.matchParams, ...f.baseParams, ...f.beanParams]);
+          ORDER BY mb.id LIMIT 101`, [...f.matchParams, ...f.baseParams, ownerId, ...f.beanParams]);
         return { total: Number(count.total), rows, beans: summaries.slice(0, 100), beansTruncated: summaries.length > 100 };
       });
     },
     async get(id) {
       return read(async query => {
-        const [brew] = await query(`SELECT ${select} FROM brews b LEFT JOIN myBeans mb ON mb.id = b.bean_id WHERE b.id = ?`, [id]);
+        const [brew] = await query(`SELECT ${select} ${from} WHERE b.id = ? AND b.owner_id = ?`, [id, ownerId]);
         if (!brew) return null;
-        const pours = await query('SELECT id, brew_id, pour_order, volume_ml, duration_s, wait_s FROM pours WHERE brew_id = ? ORDER BY pour_order, id', [id]);
+        const pours = await query(`SELECT p.id, p.brew_id, p.pour_order, p.volume_ml, p.duration_s, p.wait_s
+          FROM pours p JOIN brews b ON b.id = p.brew_id WHERE p.brew_id = ? AND b.owner_id = ? ORDER BY p.pour_order, p.id`, [id, ownerId]);
         return { ...brew, pours };
       });
     },
     async close() { await pool.end(); },
   };
 }
-function createRepository({ mode = process.env.MCP_DATA_MODE || 'mysql', env = process.env } = {}) {
+function createRepository({ mode = process.env.MCP_DATA_MODE || 'mysql', env = process.env, identity, pool } = {}) {
   if (mode === 'demo') return createDemoRepository();
-  if (mode === 'mysql') return createMysqlRepository(env);
+  if (mode === 'mysql') return createMysqlRepository(env, pool, identity);
   throw new Error('MCP_DATA_MODE must be demo or mysql');
 }
 module.exports = { createRepository, createDemoRepository, createMysqlRepository };

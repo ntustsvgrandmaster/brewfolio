@@ -2,6 +2,16 @@
   let csrf = '';
   let user;
   const get = id => document.getElementById(id);
+  function afterLogin() {
+    const requested = new URLSearchParams(window.location.search).get('return_to');
+    if (requested) {
+      try {
+        const url = new URL(requested, window.location.origin);
+        if (url.origin === window.location.origin && url.pathname === '/authorize') return url.pathname + url.search;
+      } catch { /* Invalid return paths fall back to the journal. */ }
+    }
+    return '/';
+  }
   async function apiFetch(url, options = {}) {
     if (typeof url !== 'string' || !url.startsWith('/api/')) throw new Error('無效的 API 路徑');
     const headers = new Headers(options.headers);
@@ -56,7 +66,7 @@
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || '註冊失敗');
-      get('register-form').reset(); window.location.replace('/');
+      get('register-form').reset(); window.location.replace(afterLogin());
     });
   });
   get('login-form').addEventListener('submit', event => {
@@ -70,7 +80,7 @@
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || '登入失敗');
       get('login-password').value = '';
-      window.location.replace('/');
+      window.location.replace(afterLogin());
     });
   });
   get('create-user-form').addEventListener('submit', event => {
@@ -138,11 +148,16 @@
         if (reason === 'password-changed') get('login-notice').textContent = '密碼已更新，所有裝置已登出。請使用新密碼登入。';
         else if (reason === 'expired') get('login-notice').textContent = '登入已過期，請重新登入。';
         const options = await fetch('/api/auth/options', { credentials: 'same-origin' });
-        if (options.ok) get('show-register').hidden = !(await options.json()).registration_enabled;
+        if (options.ok) {
+          const settings = await options.json();
+          get('show-register').hidden = !settings.registration_enabled;
+          get('mcp-revoke-button').hidden = !settings.mcp_enabled;
+        }
         const response = await fetch('/api/auth/me', { credentials: 'same-origin' });
         if (response.status === 401) { get('login-username').focus(); return; }
         if (!response.ok) throw new Error('目前無法確認登入狀態，請稍後重試');
         const data = await response.json(); csrf = data.csrf_token; user = data.user;
+        if (afterLogin() !== '/') { window.location.replace(afterLogin()); return; }
         get('signed-in-user').textContent = user.display_name;
         get('accounts-button').hidden = user.role !== 'admin';
         get('login-screen').hidden = true; get('app-shell').hidden = false;
@@ -153,6 +168,13 @@
       button.disabled = true;
       try { await request('/api/auth/logout', { method: 'POST', body: '{}' }); window.location.replace('/'); }
       catch (error) { button.disabled = false; window.alert(error.message); }
+    },
+    async revokeMcp(button) {
+      if (!window.confirm('撤銷你的所有 MCP 唯讀授權？之後需重新登入並同意授權。')) return;
+      button.disabled = true;
+      try { await request('/api/auth/mcp/revoke-all', { method:'POST', body:'{}' }); get('mcp-revoke-status').textContent = '所有 MCP 授權已撤銷。'; }
+      catch (error) { get('mcp-revoke-status').textContent = error.message; }
+      finally { button.disabled = false; }
     },
     async showAccounts() {
       panel('account-panel'); get('accounts-status').textContent = '載入中…';

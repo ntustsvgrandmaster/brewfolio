@@ -66,7 +66,7 @@ function installAuth(app, pool, env = process.env) {
     next();
   });
 
-  app.get('/api/auth/options', (req, res) => res.json({ registration_enabled: registrationEnabled }));
+  app.get('/api/auth/options', (req, res) => res.json({ registration_enabled: registrationEnabled, mcp_enabled: env.MCP_ENABLED === 'true' }));
   app.post('/api/auth/register', safe(async (req, res) => {
     if (!registrationEnabled) return res.status(403).json({ error: '目前未開放註冊，請聯絡管理員' });
     if (req.get('x-requested-with') !== 'coffee') return res.status(403).json({ error: '註冊請求無效' });

@@ -21,6 +21,7 @@
     "bonjour-service": "^1.4.0",
     "cors": "^2.8.5",
     "express": "^4.18.2",
+    "express-rate-limit": "^8.7.3",
     "mysql2": "^3.6.0",
     "zod": "^3.25.76"
   },

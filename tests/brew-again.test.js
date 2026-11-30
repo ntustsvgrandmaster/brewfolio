@@ -203,18 +203,21 @@ test('點擊咖啡日誌會回到無篩選、日期由新到舊的首頁', async
   assert.match(f.get('list-content').innerHTML, /loadDetail\(43\)[\s\S]*loadDetail\(42\)/);
 });
 
-function api(sourceExists = true, { existing, failPour = false, descendants = [], failSync = false } = {}) {
-  const routes = {}, queries = [];
+function api(sourceExists = true, { existing, failPour = false, descendants = [], failSync = false, tidb = false } = {}) {
+  const routes = {}, queries = [], errors = [];
   let committed = false, rolledBack = false;
   const conn = { beginTransaction: async()=>{}, rollback: async()=>{rolledBack=true;}, release(){},
     commit: async()=>{committed=true;}, query: async(sql,params)=>{
       queries.push({sql,params});
+      if (tidb && /\bFOR SHARE\b|\bLOCK IN SHARE MODE\b/.test(sql)) {
+        throw Object.assign(new Error('TiDB does not support shared locking reads'), {code:'ER_NOT_SUPPORTED_YET'});
+      }
       if (sql.startsWith('SELECT * FROM brews')) return [[existing].filter(Boolean)];
       if (sql.includes('WHERE source_brew_id IN')) {
         return [descendants.filter(row => params[0].includes(row.source_brew_id)).map(row => ({id:row.id}))];
       }
       if (failSync && sql.includes('WHERE id IN')) throw new Error('sync failed');
-      if (failPour && sql.includes('INSERT INTO pours')) throw new Error('pour failed');
+      if (failPour && sql.includes('INSERT INTO pours')) throw Object.assign(new Error('SQL with private notes and credentials'), {code:'ER_DATA_TOO_LONG'});
       if (sql.startsWith('SELECT id FROM brews')) return [sourceExists ? [{id:42}] : []];
       if (sql.startsWith('SELECT id FROM drippers')) return [[{id:8}]];
       if (sql.includes('FROM myBeans')) return [[{beans_name:'Test bean',process:'Washed',roast_level:'Light'}]];
@@ -224,10 +227,36 @@ function api(sourceExists = true, { existing, failPour = false, descendants = []
   const express = Object.assign(()=>app, {json(){}, static(){}});
   const context = vm.createContext({module:{exports:{}}, require: name => ({express, path, './auth':{installAuth(){}}, 'mysql2/promise':{createPool:()=>({getConnection:async()=>conn,query:async(sql,params)=>{queries.push({sql,params});return [[{id:42,source_brew_id:9}]];}})}, cors:()=>{}, 'bonjour-service':{}})[name] ?? require(path.join(__dirname, '../backend', name)), process:{env:{}}, __dirname:path.join(__dirname,'../backend'), console});
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../backend/app.js'),'utf8'), context);
-  context.module.exports.createApp();
+  context.module.exports.createApp({logger: line => errors.push(line)});
   for (const key of Object.keys(routes)) { const handler = routes[key]; routes[key] = (req,res) => handler({...req,user:{id:1,role:'user'}},res); }
-  return {queries, routes, committed:()=>committed, rolledBack:()=>rolledBack, res:()=>({code:200,status(n){this.code=n;return this;},json(data){this.data=data;return this;}})};
+  return {queries, routes, errors, committed:()=>committed, rolledBack:()=>rolledBack, res:()=>({code:200,status(n){this.code=n;return this;},json(data){this.data=data;return this;}})};
 }
+
+test('TiDB 不支援共享鎖時，仍可新增、沿用及編輯有豆款與濾杯的紀錄', async () => {
+  for (const mode of ['new','again','edit']) {
+    const a = api(true, {tidb:true,existing:{id:42,bean_id:3}}), res = a.res();
+    await a.routes[mode === 'edit' ? 'PUT /api/brews/:id' : 'POST /api/brews']({
+      params:{id:'42'},body:{brew:{H_I:'H',bean_id:3,dripper_id:8,source_brew_id:mode === 'again' ? 42 : null},
+        pours:[{pour_order:0,volume_ml:40}]},
+    },res);
+    assert.equal(res.code,200,`${mode}: ${JSON.stringify(res.data)}`);
+    assert.ok(a.committed());
+    assert.equal(a.errors.length,0);
+    for (const query of a.queries.filter(q => /^SELECT/.test(q.sql) && /FROM (?:myBeans|drippers)/.test(q.sql))) {
+      assert.match(query.sql,/owner_id = \?/);
+      assert.equal(query.params.at(-1),1);
+    }
+  }
+});
+
+test('儲存失敗回滾，僅在伺服器記錄錯誤代碼，不洩漏 SQL 或資料', async () => {
+  const a = api(true, {failPour:true}), res = a.res();
+  await a.routes['POST /api/brews']({body:{brew:{H_I:'H'},pours:[{pour_order:0,volume_ml:40}]}},res);
+  assert.equal(res.code,500);
+  assert.ok(a.rolledBack()); assert.ok(!a.committed());
+  assert.deepEqual(a.errors,['[brewfolio] save_brew failed: ER_DATA_TOO_LONG']);
+  assert.equal(res.data.error,'資料操作失敗，請稍後重試');
+});
 
 test('編輯豆款保留配方與感受，更新原 ID 並保留來源、日期及星標', async () => {
   const f = frontend();

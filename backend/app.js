@@ -5,7 +5,7 @@ const { databaseConfig } = require('./db-config');
 const { installAuth } = require('./auth');
 const { isObject, isId, isFlag, isNotes, validPathId, validateBrew, validateBean, validateDripper } = require('./validation');
 
-function createApp({ pool: injectedPool, env = process.env } = {}) {
+function createApp({ pool: injectedPool, env = process.env, logger = console.error } = {}) {
 // CSRF is enforced by installAuth: session token + Origin validation; see auth integration tests.
 const app = express(); // nosemgrep: javascript.express.security.audit.express-check-csurf-middleware-usage.express-check-csurf-middleware-usage
 app.disable('x-powered-by');
@@ -24,10 +24,16 @@ app.get('/health', (req, res) => {
 });
 
 installAuth(app, pool, env);
+if (env.MCP_ENABLED && !['true','false'].includes(env.MCP_ENABLED)) throw new Error('MCP_ENABLED must be true or false');
+if (env.MCP_ENABLED === 'true') {
+  if (!env.APP_ORIGIN) throw new Error('MCP OAuth requires APP_ORIGIN');
+  require('../mcp/oauth').createOAuthProvider(pool, env).install(app);
+}
 
 async function ownedDripper(conn, id, ownerId) {
   if (id === null) return true;
-  const [[row]] = await conn.query('SELECT id FROM drippers WHERE id = ? AND owner_id = ? FOR SHARE', [id, ownerId]);
+  // TiDB does not support FOR SHARE. Use its supported locking read to protect references.
+  const [[row]] = await conn.query('SELECT id FROM drippers WHERE id = ? AND owner_id = ? FOR UPDATE', [id, ownerId]);
   return Boolean(row);
 }
 
@@ -134,7 +140,7 @@ async function saveBrew(req, res, editing = false) {
       }
     }
     if (!editing && sourceId !== null) {
-      const [[source]] = await conn.query('SELECT id FROM brews WHERE id = ? AND owner_id = ? FOR SHARE', [sourceId, req.user.id]);
+      const [[source]] = await conn.query('SELECT id FROM brews WHERE id = ? AND owner_id = ? FOR UPDATE', [sourceId, req.user.id]);
       if (!source) {
         await conn.rollback();
         return res.status(400).json({ error: '來源紀錄已不存在，請移除來源連結後再儲存' });
@@ -148,7 +154,7 @@ async function saveBrew(req, res, editing = false) {
     }
     if (brew.bean_id) {
       const [[bean]] = await conn.query(
-        'SELECT beans_name, process, roast_level FROM myBeans WHERE id = ? AND owner_id = ? FOR SHARE',
+        'SELECT beans_name, process, roast_level FROM myBeans WHERE id = ? AND owner_id = ? FOR UPDATE',
         [brew.bean_id, req.user.id]
       );
       if (!bean) {
@@ -210,10 +216,13 @@ async function saveBrew(req, res, editing = false) {
     await conn.commit();
     res.json({ id: brewId, warnings, synced_count: syncedCount });
   } catch (err) {
-    if (conn) await conn.rollback();
+    if (conn) await conn.rollback().catch(() => {});
     if (err.code === 'ER_NO_REFERENCED_ROW_2' && err.message.includes('fk_brews_dripper')) {
       return res.status(400).json({ error: '濾杯已不存在，請重新選擇' });
     }
+    // Keep SQL, parameters, notes and credentials out of both logs and browser errors.
+    const code = typeof err.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(err.code) ? err.code : 'DATABASE_ERROR';
+    logger(`[brewfolio] save_brew failed: ${code}`);
     res.status(500).json({ error: '資料操作失敗，請稍後重試' });
   } finally {
     if (conn) conn.release();
@@ -376,7 +385,7 @@ app.delete('/api/beans/:id', async (req, res) => {
       await conn.rollback();
       return res.status(404).json({ error: 'Not found' });
     }
-    const [[used]] = await conn.query('SELECT id FROM brews WHERE bean_id = ? LIMIT 1 FOR SHARE', [req.params.id]);
+    const [[used]] = await conn.query('SELECT id FROM brews WHERE bean_id = ? LIMIT 1 FOR UPDATE', [req.params.id]);
     if (used) {
       await conn.rollback();
       return res.status(409).json({ error: '此豆款已有沖煮紀錄，請改為標示已用完，以保留歷史關聯' });

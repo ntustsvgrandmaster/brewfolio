@@ -8,6 +8,63 @@ const { migrate, migrations } = require('../database/migrate');
 const { bootstrapAdmin } = require('../scripts/bootstrap-admin');
 const { digest } = require('../backend/auth');
 
+test('尚未套用 V006 的新帳號仍可建立、沿用與編輯自己的沖煮紀錄', {
+  skip: !process.env.AUTH_TEST_MYSQL_SOCKET && !process.env.AUTH_TEST_MYSQL_PORT, timeout: 30000,
+}, async t => {
+  const socketPath = process.env.AUTH_TEST_MYSQL_SOCKET;
+  if (socketPath) assert.match(socketPath, /^\/private\/tmp\/coffee-auth-mysql-[^/]+\/mysql\.sock$/);
+  const port = Number(process.env.AUTH_TEST_MYSQL_PORT);
+  if (!socketPath) assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
+  const config = { ...(socketPath ? {socketPath} : {host:'127.0.0.1',port}), user:'root', password:'' };
+  const root = await mysql.createConnection(config), db = `coffee_v005_test_${randomBytes(8).toString('hex')}`;
+  await root.query(`CREATE DATABASE ${db}`);
+  const pool = mysql.createPool({...config,database:db});
+  let server;
+  t.after(async () => {
+    if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+    await pool.end(); await root.query(`DROP DATABASE ${db}`); await root.end();
+  });
+  for (const migration of migrations().filter(m => m.version <= 'V005')) {
+    for (const sql of migration.sql.replace(/^\s*--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean)) await pool.query(sql);
+  }
+  // Simulate the TiDB capability boundary alongside a real DB and real HTTP requests.
+  const guardedPool = { ...pool, getConnection: async () => {
+    const conn = await pool.getConnection(), query = conn.query.bind(conn);
+    return { beginTransaction:()=>conn.beginTransaction(), commit:()=>conn.commit(), rollback:()=>conn.rollback(), release:()=>conn.release(),
+      query: (sql, params) => {
+        if (/\bFOR SHARE\b|\bLOCK IN SHARE MODE\b/.test(sql)) throw Object.assign(new Error('TiDB shared lock unsupported'),{code:'ER_NOT_SUPPORTED_YET'});
+        return query(sql,params);
+      },
+    };
+  }, query:pool.query.bind(pool) };
+  server = createApp({pool:guardedPool,env:{MCP_ENABLED:'false'}}).listen(0,'127.0.0.1');
+  await once(server,'listening'); const base=`http://127.0.0.1:${server.address().port}`;
+  let cookie, csrf;
+  async function call(path, body, method='POST') {
+    const response=await fetch(base+'/api'+path,{method,headers:{'Content-Type':'application/json','X-Requested-With':'coffee',
+      ...(cookie ? {Cookie:cookie,'X-CSRF-Token':csrf} : {})},body:JSON.stringify(body)});
+    const data=await response.json(); assert.ok(response.ok,`${path}: ${response.status} ${JSON.stringify(data)}`);
+    return {data,cookie:response.headers.get('set-cookie')};
+  }
+  const password='Disposable-test-password-123!';
+  const registered=await call('/auth/register',{username:'new.member',display_name:'新成員',password,confirm_password:password});
+  cookie=registered.cookie.split(';')[0]; csrf=registered.data.csrf_token;
+  const bean=(await call('/beans',{beans_name:'自己的豆款'})).data.id;
+  const dripper=(await call('/drippers',{name:'自己的濾杯'})).data.id;
+  const brew={H_I:'H',bean_id:bean,dripper_id:dripper,bean_weight:15,water_vol:200};
+  const pours=[{pour_order:0,volume_ml:40},{pour_order:1,volume_ml:160}];
+  const created=(await call('/brews',{brew,pours})).data;
+  await call('/brews',{brew:{...brew,source_brew_id:created.id},pours});
+  await call(`/brews/${created.id}`,{brew:{...brew,notes:'更新心得'},pours},'PUT');
+  await call(`/brews/${created.id}/dripper`,{dripper_id:dripper},'PATCH');
+  const unused=(await call('/beans',{beans_name:'未使用的豆款'})).data.id;
+  await call(`/beans/${unused}`,{},'DELETE');
+  const [[stored]]=await pool.query('SELECT owner_id,notes FROM brews WHERE id=?',[created.id]);
+  assert.equal(stored.owner_id,registered.data.user.id); assert.equal(stored.notes,'更新心得');
+  const [[tables]]=await pool.query("SELECT COUNT(*) AS count FROM information_schema.tables WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME LIKE 'oauth_%'");
+  assert.equal(tables.count,0);
+});
+
 test('真實本機 MySQL：遷移、登入、Session、管理員與擁有者權限', {
   skip: !process.env.AUTH_TEST_MYSQL_SOCKET && !process.env.AUTH_TEST_MYSQL_PORT,
   timeout: 60000,
@@ -32,7 +89,7 @@ test('真實本機 MySQL：遷移、登入、Session、管理員與擁有者權�
   const password = 'Local-test-password-123!';
   const setup = { username: 'admin', password, displayName: '管理員', claimLegacy: true };
   await t.test('舊資料遷移不遺失，認領只能初始化一次', async () => {
-    assert.deepEqual(await migrate(conn, true), ['V001','V002','V003','V004','V005']);
+    assert.deepEqual(await migrate(conn, true), ['V001','V002','V003','V004','V005','V006']);
     for (const m of migrations().slice(0,4)) {
       for (const sql of m.sql.replace(/^\s*--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean)) await conn.query(sql);
     }
@@ -50,7 +107,7 @@ test('真實本機 MySQL：遷移、登入、Session、管理員與擁有者權�
       return conn.query(sql,params);
     } };
     await assert.rejects(migrate(interrupted), { code: 'TEST_INTERRUPTION' });
-    assert.deepEqual(await migrate(conn), ['V005']);
+    assert.deepEqual(await migrate(conn), ['V005','V006']);
     assert.deepEqual(await migrate(conn), []);
     await bootstrapAdmin(conn, setup);
     await assert.rejects(bootstrapAdmin(conn, setup), /已建立/);

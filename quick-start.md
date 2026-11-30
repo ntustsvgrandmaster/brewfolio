@@ -75,3 +75,6 @@ Render 的 Auto Deploy 設為 **After CI Checks Pass** 才會等待檢查通過�
 
 `npm start` 不會執行資料遷移或建立帳號。`db:migrate` 使用 Node.js，且會修改資料庫；
 舊的 .NET 遷移專案保留作參考，不需在 Render 安裝 .NET。
+
+需要讓 MCP 讀取個人資料時，先套用 V006，再設 `MCP_ENABLED=true`，由網站提供 OAuth `/mcp`。
+帳號與資料隔離、啟用及撤銷流程見 [MCP OAuth](docs/mcp-oauth.md)。

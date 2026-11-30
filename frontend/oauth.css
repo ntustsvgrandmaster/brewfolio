@@ -1,0 +1,5 @@
+:root { --bg:#f5f0e8; --paper:#fdfaf4; --ink:#1a1208; --ink-light:#5a4a32; --accent:#8b4513; --accent-light:#c4702a; --rule:#d4c4a8; --hover:#ede5d4; --danger:#c0392b; }
+* { box-sizing:border-box; }
+body { margin:0; color:var(--ink); background:var(--bg); font-family:system-ui,sans-serif; }
+.auth-card h1 { font-size:26px; }
+.auth-hint { overflow-wrap:anywhere; }

@@ -7,10 +7,11 @@ async function main() {
   const args = process.argv.slice(2);
   const useMysql = args.includes('--mysql');
   const urlIndex = args.indexOf('--url');
+  if (useMysql && urlIndex < 0) throw new Error('真實資料需指定 --url 與個人 OAuth MCP_ACCESS_TOKEN，不支援繞過 OAuth 的 stdio。');
   const client = new Client({ name: 'brewfolio-demo-check', version: '0.1.0' });
   const transport = urlIndex >= 0
     ? new StreamableHTTPClientTransport(new URL(args[urlIndex + 1]), {
-      requestInit: process.env.MCP_HTTP_TOKEN ? { headers: { Authorization: `Bearer ${process.env.MCP_HTTP_TOKEN}` } } : undefined,
+      requestInit: process.env.MCP_ACCESS_TOKEN ? { headers: { Authorization: `Bearer ${process.env.MCP_ACCESS_TOKEN}` } } : undefined,
     })
     : new StdioClientTransport({
       command: process.execPath,

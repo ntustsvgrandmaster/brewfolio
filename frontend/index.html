@@ -807,6 +807,8 @@
     <p id="password-error" class="auth-error" role="alert"></p>
     <button class="auth-primary" type="submit">儲存並重新登入</button>
   </form>
+  <button id="mcp-revoke-button" class="auth-secondary" type="button" onclick="coffeeAuth.revokeMcp(this)" hidden>撤銷我的所有 MCP 授權</button>
+  <p id="mcp-revoke-status" role="status" class="auth-notice"></p>
 </section>
 <div class="container" id="journal-content">
 

@@ -51,9 +51,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [registration_enabled]
+                required: [registration_enabled, mcp_enabled]
                 properties:
                   registration_enabled: { type: boolean }
+                  mcp_enabled: { type: boolean }
   /api/auth/register:
     post:
       security: []
@@ -157,6 +158,25 @@ paths:
         '400': { description: Invalid password or incorrect current password. }
         '401': { description: Missing or expired session. }
         '403': { description: Invalid CSRF token or Origin. }
+  /api/auth/mcp/revoke-all:
+    post:
+      security:
+        - SessionCookie: []
+          CSRFToken: []
+      summary: Revoke all MCP OAuth grants belonging to the signed-in user
+      description: Available when MCP_ENABLED=true. Does not accept a user ID. See docs/mcp-oauth.md for the OAuth endpoints.
+      responses:
+        '200':
+          description: All of this user's MCP grants revoked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: integer, minimum: 0 }
+        '401': { description: Missing or expired session. }
+        '403': { description: Invalid CSRF token or cross-site request. }
   /api/admin/users:
     get:
       summary: Admin only - list household accounts without password hashes

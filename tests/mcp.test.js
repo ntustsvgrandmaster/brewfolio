@@ -7,6 +7,7 @@ const { createMcpServer } = require('../mcp/server');
 const { createHttpApp } = require('../mcp/http');
 const { createDemoRepository, createMysqlRepository } = require('../backend/coffee/repository');
 const { parseSearch } = require('../backend/coffee/search');
+const { verifiedOAuthIdentity } = require('../mcp/identity');
 
 async function connect(t, repository = createDemoRepository(), logger = () => {}) {
   const server = createMcpServer(repository, { logger });
@@ -182,7 +183,7 @@ test('MySQL 搜尋使用參數及唯讀交易，摘要不因分頁或額外條�
     },
     async commit() { committed = true; }, async rollback() {}, release() { released = true; },
   };
-  const repo = createMysqlRepository({}, { getConnection: async () => conn, end: async () => {} });
+  const repo = createMysqlRepository({}, { getConnection: async () => conn, end: async () => {} }, verifiedOAuthIdentity(7));
   await repo.search(parseSearch({ bean_name: "A%' OR 1=1 --", notes_query: '花_香%', min_aroma: 4, starred: true,
     available_only: true, drink_type: 'I', date_from: '2026-10-01', date_to: '2026-10-31', limit: 2, offset: 1 }));
   assert.ok(calls.some(call => call.sql === 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY'));
@@ -192,9 +193,9 @@ test('MySQL 搜尋使用參數及唯讀交易，摘要不因分頁或額外條�
     assert.ok(!/\b(?:INSERT|UPDATE|DELETE)\b/.test(call.sql));
   }
   const page = calls.find(call => /LIMIT \? OFFSET \?/.test(call.sql));
-  assert.deepEqual(page.params, ["%A=%' OR 1==1 --%", 'I', '2026-10-01 00:00:00', '2026-10-31', 1, 4, '%花=_香=%%', 2, 1]);
+  assert.deepEqual(page.params, [7, "%A=%' OR 1==1 --%", 'I', '2026-10-01 00:00:00', '2026-10-31', 1, 4, '%花=_香=%%', 2, 1]);
   const summary = calls.find(call => /GROUP BY/.test(call.sql));
-  assert.deepEqual(summary.params, [1, 4, '%花=_香=%%', 'I', '2026-10-01 00:00:00', '2026-10-31', "%A=%' OR 1==1 --%"]);
+  assert.deepEqual(summary.params, [1, 4, '%花=_香=%%', 'I', '2026-10-01 00:00:00', '2026-10-31', 7, "%A=%' OR 1==1 --%"]);
   assert.ok(!summary.sql.includes('LIMIT ?'));
   assert.ok(committed && released);
 });
@@ -226,19 +227,23 @@ test('HTTP 真的完成 MCP initialize、tools/list 及 tools/call，並拒絕�
   assert.equal((await fetch(`${base}/mcp`)).status, 405);
 });
 
-test('MySQL HTTP 要求 token；缺少或錯誤 token 回傳 401', async t => {
-  assert.throws(() => createHttpApp({ mode: 'mysql' }), /MCP_HTTP_TOKEN/);
-  const app = createHttpApp({ ...createDemoRepository(), mode: 'mysql' }, { token: 'test-only-secret' });
-  const listener = await new Promise((resolve, reject) => {
-    const server = app.listen(0, '127.0.0.1', error => error ? reject(error) : resolve(server));
-    server.once('error', reject);
-  });
-  t.after(() => new Promise(resolve => { listener.close(resolve); listener.closeAllConnections(); }));
-  const url = `http://127.0.0.1:${listener.address().port}/mcp`;
-  assert.equal((await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
-  assert.equal((await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer wrong', 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
-  const client = new Client({ name: 'auth-test', version: '1.0.0' });
-  t.after(() => client.close());
-  await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: 'Bearer test-only-secret' } } }));
-  assert.equal((await client.listTools()).tools.length, 3);
+test('真實 MCP 拒絕共用 token 與缺少 OAuth 的啟動方式', () => {
+  assert.throws(() => createHttpApp({ mode: 'mysql' }), /OAuth/);
+  assert.throws(() => createHttpApp({ mode: 'mysql' }, { token: 'test-only-secret' }), /MCP_HTTP_TOKEN/);
+  assert.throws(() => createMysqlRepository({ MCP_OWNER_ID: '1' }), /Verified OAuth identity/);
+  assert.throws(() => createMysqlRepository({}, undefined, { userId: 1 }), /Verified OAuth identity/);
+});
+
+test('OAuth claims 中偽造的普通 userId 物件不能成為查詢身份', async t => {
+  let repositories=0;
+  const resource=new URL('https://coffee.example/mcp');
+  const oauth={resource,resourceMetadataUrl:'https://coffee.example/.well-known/oauth-protected-resource/mcp',
+    verifyAccessToken:async()=>({token:'fixture',clientId:'client',scopes:['coffee:read'],resource,
+      expiresAt:Date.now()/1000+60,extra:{identity:{userId:1}}})};
+  const app=createHttpApp({mode:'mysql',forIdentity(){repositories++;throw new Error('must not run');}},{oauth});
+  const listener=app.listen(0,'127.0.0.1');await require('node:events').once(listener,'listening');
+  t.after(()=>new Promise(resolve=>{listener.close(resolve);listener.closeAllConnections();}));
+  const response=await fetch(`http://127.0.0.1:${listener.address().port}/mcp`,{method:'POST',
+    headers:{Authorization:'Bearer fixture','Content-Type':'application/json'},body:'{}'});
+  assert.equal(response.status,401);assert.equal(repositories,0);
 });
