@@ -4,8 +4,13 @@
   "main": "backend/server.js",
   "scripts": {
     "test": "node --test tests/*.test.js",
+    "security:scan": "node scripts/security-scan.js",
+    "security:audit": "node scripts/security-scan.js --audit",
+    "check:deploy": "npm run security:scan && npm test",
     "start": "node --env-file-if-exists=.env backend/server.js",
     "db:migrate": "node --env-file-if-exists=.env database/migrate.js",
+    "db:check": "node --env-file-if-exists=.env scripts/db-check.js",
+    "auth:bootstrap": "node --env-file-if-exists=.env scripts/bootstrap-admin.js",
     "mcp:start": "node --env-file-if-exists=.env mcp/start.js",
     "mcp:demo": "node mcp/start.js --demo --http",
     "mcp:http": "node --env-file-if-exists=.env mcp/start.js --http",

@@ -1,0 +1,13 @@
+.git/
+.env
+.env.*
+node_modules/
+.security/
+generated_images/
+**/bin/
+**/obj/
+tests/
+*.dump
+*.sql.gz
+BADDY_BADDY_完成樂譜/
+baddy_work/

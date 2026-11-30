@@ -2,7 +2,12 @@ openapi: 3.0.3
 info:
   title: Brewfolio API
   version: 0.1.0
-  description: API spec for coffee beans and brew records. Field semantics are defined in docs/data-dictionary.md.
+  description: >-
+    Coffee APIs require a server-side session and only access the signed-in user's records,
+    including admins. Mutations require JSON, a matching Origin when provided, and X-CSRF-Token.
+    See docs/authentication.md for setup and docs/data-dictionary.md for field semantics.
+security:
+  - SessionCookie: []
 servers:
   - url: http://localhost:3001
     description: Local development server
@@ -14,6 +19,203 @@ tags:
   - name: Drippers
     description: Personal coffee dripper catalog
 paths:
+  /health:
+    get:
+      security: []
+      summary: Check application process health
+      description: Does not query the database or verify database availability.
+      operationId: getHealth
+      responses:
+        '200':
+          description: The application process is responding.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, service]
+                properties:
+                  ok:
+                    type: boolean
+                    enum: [true]
+                  service:
+                    type: string
+                    enum: [brewfolio]
+  /api/auth/options:
+    get:
+      security: []
+      summary: Read public registration availability
+      responses:
+        '200':
+          description: Public authentication settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [registration_enabled]
+                properties:
+                  registration_enabled: { type: boolean }
+  /api/auth/register:
+    post:
+      security: []
+      summary: Register a user account without email and sign in
+      description: Always creates a user role. Never claims legacy data or creates an admin.
+      parameters:
+        - in: header
+          name: X-Requested-With
+          required: true
+          schema: { type: string, enum: [coffee] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, display_name, password, confirm_password]
+              properties:
+                username: { type: string, pattern: '^[a-z0-9][a-z0-9_.-]{2,63}$' }
+                display_name: { type: string, minLength: 1, maxLength: 100 }
+                password: { type: string, format: password, minLength: 12, maxLength: 128 }
+                confirm_password: { type: string, format: password, minLength: 12, maxLength: 128 }
+      responses:
+        '201':
+          description: Account created and a new HttpOnly session Cookie set.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthSession' }
+        '400': { description: Invalid fields or passwords do not match. }
+        '403': { description: Registration disabled or invalid cross-site request. }
+        '409': { description: Username already exists. }
+        '429': { description: Too many attempts. Retry after 15 minutes. }
+  /api/auth/login:
+    post:
+      security: []
+      summary: Sign in and rotate the browser session
+      parameters:
+        - in: header
+          name: X-Requested-With
+          required: true
+          schema: { type: string, enum: [coffee] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string }
+                password: { type: string, format: password, maxLength: 128 }
+      responses:
+        '200':
+          description: Signed in. Sets an HttpOnly session Cookie.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthSession' }
+        '401': { description: Invalid credentials or inactive account. }
+        '403': { description: Invalid login request or cross-site request. }
+        '429': { description: Too many attempts. Retry after 15 minutes. }
+        '503': { description: Authentication database unavailable. }
+  /api/auth/me:
+    get:
+      summary: Read current user and CSRF token
+      responses:
+        '200':
+          description: Current session.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthSession' }
+        '401': { description: Missing, invalid or expired session. }
+  /api/auth/logout:
+    post:
+      security:
+        - SessionCookie: []
+          CSRFToken: []
+      summary: Revoke the current session and clear its Cookie
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '401': { description: Missing or expired session. }
+        '403': { description: Invalid CSRF token or Origin. }
+  /api/auth/password:
+    post:
+      security:
+        - SessionCookie: []
+          CSRFToken: []
+      summary: Change own password and revoke all own sessions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password, confirm_password]
+              properties:
+                current_password: { type: string, format: password, maxLength: 128 }
+                new_password: { type: string, format: password, minLength: 12, maxLength: 128 }
+                confirm_password: { type: string, format: password, minLength: 12, maxLength: 128 }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { description: Invalid password or incorrect current password. }
+        '401': { description: Missing or expired session. }
+        '403': { description: Invalid CSRF token or Origin. }
+  /api/admin/users:
+    get:
+      summary: Admin only - list household accounts without password hashes
+      responses:
+        '200':
+          description: Accounts with id, username, display_name, role and active.
+        '401': { description: Missing or expired session. }
+        '403': { description: Administrator required. }
+    post:
+      security:
+        - SessionCookie: []
+          CSRFToken: []
+      summary: Admin only - create an account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, display_name, password]
+              properties:
+                username: { type: string, pattern: '^[a-z0-9][a-z0-9_.-]{2,63}$' }
+                display_name: { type: string, minLength: 1, maxLength: 100 }
+                password: { type: string, format: password, minLength: 12, maxLength: 128 }
+                role: { type: string, enum: [admin, user], default: user }
+      responses:
+        '201': { description: Account created; returns id. }
+        '400': { description: Invalid fields. }
+        '401': { description: Missing or expired session. }
+        '403': { description: Administrator required, or invalid CSRF/Origin. }
+        '409': { description: Username already exists. }
+  /api/admin/users/{id}:
+    patch:
+      security:
+        - SessionCookie: []
+          CSRFToken: []
+      summary: Admin only - enable, disable or reset another account's password
+      description: Revokes all target sessions. Self changes are not allowed here.
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer, minimum: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                active: { type: boolean }
+                password: { type: string, format: password, minLength: 12, maxLength: 128 }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { description: Invalid fields or self modification. }
+        '401': { description: Missing or expired session. }
+        '403': { description: Administrator required, or invalid CSRF/Origin. }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/brews:
     get:
       tags:
@@ -45,6 +247,9 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
     post:
+      security:
+        - SessionCookie: []
+          CSRFToken: []
       tags: [Brews]
       summary: Create a brew and pour records atomically
       description: >-
@@ -90,6 +295,45 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
   /api/brews/{id}:
+    put:
+      security:
+        - SessionCookie: []
+          CSRFToken: []
+      tags: [Brews]
+      summary: Edit a brew and replace its pour steps atomically
+      description: >-
+        Updates the existing record's bean, dripper, recipe, sensory ratings and notes.
+        The brew ID, original date, starred flag and source link are retained.
+        Bean identity, snapshots and dripper propagate to all descendant brews atomically.
+        Each descendant retains its recipe, ratings, notes and pours.
+        Bean snapshots are refreshed from the selected
+        bean. Unlinked legacy snapshots are retained when bean_id remains null.
+      parameters:
+        - $ref: '#/components/parameters/BrewId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [brew, pours]
+              properties:
+                brew:
+                  $ref: '#/components/schemas/BrewInput'
+                pours:
+                  type: array
+                  maxItems: 128
+                  items:
+                    $ref: '#/components/schemas/PourInput'
+      responses:
+        '200':
+          description: Updated brew ID, warnings and synced_count of descendant brews.
+        '400':
+          description: Invalid fields or unknown bean or dripper.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
     get:
       tags:
         - Brews
@@ -176,6 +420,9 @@ paths:
           $ref: '#/components/responses/InternalServerError'
   /api/beans/{id}/finished:
     patch:
+      security:
+        - SessionCookie: []
+          CSRFToken: []
       tags: [Beans]
       summary: Mark a bean as finished or available
       description: Changes current availability without removing historical records.
@@ -235,6 +482,9 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
     post:
+      security:
+        - SessionCookie: []
+          CSRFToken: []
       tags: [Drippers]
       summary: Save a dripper
       requestBody:
@@ -253,6 +503,9 @@ paths:
         required: true
         schema: { type: integer, minimum: 1, maximum: 2147483647 }
     put:
+      security:
+        - SessionCookie: []
+          CSRFToken: []
       tags: [Drippers]
       summary: Update a saved dripper
       requestBody:
@@ -267,6 +520,9 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
     delete:
+      security:
+        - SessionCookie: []
+          CSRFToken: []
       tags: [Drippers]
       summary: Delete an unused dripper
       responses:
@@ -282,8 +538,11 @@ paths:
           $ref: '#/components/responses/InternalServerError'
   /api/brews/{id}/dripper:
     patch:
+      security:
+        - SessionCookie: []
+          CSRFToken: []
       tags: [Brews]
-      summary: Update or clear a brew's dripper
+      summary: Update or clear a brew's dripper and propagate to descendant brews
       parameters:
         - $ref: '#/components/parameters/BrewId'
       requestBody:
@@ -305,6 +564,17 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-coffee_session
+      description: Production Secure/HttpOnly/SameSite=Lax session. Local HTTP uses coffee_session.
+    CSRFToken:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: Obtain from login or /api/auth/me. Required for authenticated mutations.
   requestBodies:
     Dripper:
       required: true
@@ -355,6 +625,19 @@ components:
           example:
             error: Database connection failed
   schemas:
+    AuthSession:
+      type: object
+      required: [user, csrf_token]
+      properties:
+        user:
+          type: object
+          required: [id, username, display_name, role]
+          properties:
+            id: { type: integer }
+            username: { type: string }
+            display_name: { type: string }
+            role: { type: string, enum: [admin, user] }
+        csrf_token: { type: string }
     DripperInput:
       type: object
       required: [name]

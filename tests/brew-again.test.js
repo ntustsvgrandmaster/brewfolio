@@ -10,7 +10,8 @@ function frontend() {
     if (!nodes.has(id)) {
       const classes = new Set();
       nodes.set(id, {
-        value: '', hidden: false, textContent: '', disabled: false, isConnected: true, focus() {},
+        value: '', hidden: false, textContent: '', disabled: false, isConnected: true, children: [], style: {}, focus() {},
+        replaceChildren() { this.children = []; }, appendChild(node) { this.children.push(node); },
         classList: {
           remove(name) { classes.delete(name); },
           add(name) { classes.add(name); },
@@ -24,13 +25,13 @@ function frontend() {
         set innerHTML(html) {
           this.html = html;
           for (const match of html.matchAll(/id="([^"]+)"/g)) get(match[1]).value = '';
-        }, get innerHTML() { return this.html || ''; }, appendChild() {},
+        }, get innerHTML() { return this.html || ''; },
       });
     }
     return nodes.get(id);
   };
-  const context = vm.createContext({ console, window: { location: { hostname: 'localhost' } },
-    document: { getElementById: get, querySelectorAll: () => [], createElement: () => get(`node-${nodes.size}`) },
+  const context = vm.createContext({ console, window: { location: { hostname: 'localhost' }, coffeeAuth: { fetch: (...args) => context.fetch(...args), start() {}, closePanel() {} } },
+    document: { getElementById: get, querySelectorAll: () => [], createElement: tagName => Object.assign(get(`node-${nodes.size}`), {tagName}), createTextNode: textContent => ({tagName:'#text',textContent}) },
     cancelAnimationFrame() {}, setTimeout() {},
     fetch: async url => ({
       ok: true,
@@ -39,8 +40,8 @@ function frontend() {
         : [{ id: 3, beans_name: 'Test bean' }],
     }),
   });
-  const html = fs.readFileSync(path.join(__dirname, '../frontend/index.html'), 'utf8');
-  vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/loadList\(\);\s*$/, ''), context);
+  const script = fs.readFileSync(path.join(__dirname, '../frontend/journal.js'), 'utf8');
+  vm.runInContext(script, context);
   return { context, get, run: code => vm.runInContext(code, context) };
 }
 
@@ -103,7 +104,7 @@ test('舊紀錄可以補記或清除濾杯，詳情與再煮一杯使用更新�
   const select = f.get('detail-dripper-select');
   const saved = [];
   f.context.fetch = async (url, options) => {
-    assert.equal(url, 'http://localhost:3001/api/brews/42/dripper');
+    assert.equal(url, '/api/brews/42/dripper');
     assert.equal(options.method, 'PATCH');
     saved.push(JSON.parse(options.body).dripper_id);
     return { ok: true, json: async () => ({ ok: true }) };
@@ -202,22 +203,152 @@ test('點擊咖啡日誌會回到無篩選、日期由新到舊的首頁', async
   assert.match(f.get('list-content').innerHTML, /loadDetail\(43\)[\s\S]*loadDetail\(42\)/);
 });
 
-function api(sourceExists = true) {
+function api(sourceExists = true, { existing, failPour = false, descendants = [], failSync = false } = {}) {
   const routes = {}, queries = [];
-  let committed = false;
-  const conn = { beginTransaction: async()=>{}, rollback: async()=>{}, release(){},
+  let committed = false, rolledBack = false;
+  const conn = { beginTransaction: async()=>{}, rollback: async()=>{rolledBack=true;}, release(){},
     commit: async()=>{committed=true;}, query: async(sql,params)=>{
       queries.push({sql,params});
+      if (sql.startsWith('SELECT * FROM brews')) return [[existing].filter(Boolean)];
+      if (sql.includes('WHERE source_brew_id IN')) {
+        return [descendants.filter(row => params[0].includes(row.source_brew_id)).map(row => ({id:row.id}))];
+      }
+      if (failSync && sql.includes('WHERE id IN')) throw new Error('sync failed');
+      if (failPour && sql.includes('INSERT INTO pours')) throw new Error('pour failed');
       if (sql.startsWith('SELECT id FROM brews')) return [sourceExists ? [{id:42}] : []];
+      if (sql.startsWith('SELECT id FROM drippers')) return [[{id:8}]];
       if (sql.includes('FROM myBeans')) return [[{beans_name:'Test bean',process:'Washed',roast_level:'Light'}]];
       return [{insertId:100}];
     }};
-  const app = { use(){}, listen(){}, get(p,h){routes['GET '+p]=h;}, post(p,h){routes['POST '+p]=h;}, patch(){}, put(){}, delete(){} };
+  const app = { use(){}, disable(){}, set(){}, listen(){}, get(p,h){routes['GET '+p]=h;}, post(p,h){routes['POST '+p]=h;}, patch(p,h){routes['PATCH '+p]=h;}, put(p,h){routes['PUT '+p]=h;}, delete(){} };
   const express = Object.assign(()=>app, {json(){}, static(){}});
-  const context = vm.createContext({require: name => ({express, path, 'mysql2/promise':{createPool:()=>({getConnection:async()=>conn,query:async(sql,params)=>{queries.push({sql,params});return [[{id:42,source_brew_id:9}]];}})}, cors:()=>{}, 'bonjour-service':{}})[name] ?? require(path.join(__dirname, '../backend', name)), process:{env:{}}, __dirname:path.join(__dirname,'../backend'), console});
-  vm.runInContext(fs.readFileSync(path.join(__dirname,'../backend/server.js'),'utf8'), context);
-  return {queries, routes, committed:()=>committed, res:()=>({code:200,status(n){this.code=n;return this;},json(data){this.data=data;return this;}})};
+  const context = vm.createContext({module:{exports:{}}, require: name => ({express, path, './auth':{installAuth(){}}, 'mysql2/promise':{createPool:()=>({getConnection:async()=>conn,query:async(sql,params)=>{queries.push({sql,params});return [[{id:42,source_brew_id:9}]];}})}, cors:()=>{}, 'bonjour-service':{}})[name] ?? require(path.join(__dirname, '../backend', name)), process:{env:{}}, __dirname:path.join(__dirname,'../backend'), console});
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../backend/app.js'),'utf8'), context);
+  context.module.exports.createApp();
+  for (const key of Object.keys(routes)) { const handler = routes[key]; routes[key] = (req,res) => handler({...req,user:{id:1,role:'user'}},res); }
+  return {queries, routes, committed:()=>committed, rolledBack:()=>rolledBack, res:()=>({code:200,status(n){this.code=n;return this;},json(data){this.data=data;return this;}})};
 }
+
+test('編輯豆款保留配方與感受，更新原 ID 並保留來源、日期及星標', async () => {
+  const f = frontend();
+  f.run(`currentBrew = { id:42, bean_id:3, source_brew_id:9, H_I:'H', grind:0,
+    ice_vol:null, aroma:4, notes:'原心得', pours:[{pour_order:0,volume_ml:0,duration_s:0,wait_s:0},
+    {pour_order:4,volume_ml:null,duration_s:null,wait_s:null}] }`);
+  await f.run('editBrew()');
+  assert.equal(f.get('f-beans').value, '3');
+  assert.equal(f.get('f-grind').value, 0);
+  assert.equal(f.get('f-ice-vol').value, '');
+  assert.equal(f.get('f-notes').value, '原心得');
+  assert.equal(f.run('scoreValues.aroma'), 4);
+  f.get('f-beans').value = '7';
+  const a = api(true, { existing: { id:42, bean_id:3, source_brew_id:9 } });
+  let payload;
+  f.context.fetch = async (url, options) => {
+    assert.equal(url, '/api/brews/42');
+    assert.equal(options.method, 'PUT');
+    payload = JSON.parse(options.body);
+    const res = a.res();
+    await a.routes['PUT /api/brews/:id']({params:{id:'42'},body:payload},res);
+    return {ok:res.code===200,json:async()=>res.data};
+  };
+  f.run('loadList = async () => {}; loadDetail = async () => {};');
+  await f.run('submitBrew()');
+  assert.ok(a.committed());
+  const update = a.queries.find(query => query.sql.includes('UPDATE brews SET'));
+  assert.equal(update.params[0], 7);
+  assert.equal(update.params.at(-2), '42');
+  assert.doesNotMatch(update.sql, /source_brew_id|brewed_at|starred/);
+  assert.equal(payload.brew.aroma, 4);
+  assert.equal(payload.brew.notes, '原心得');
+  assert.equal(payload.brew.ice_vol, null);
+  assert.equal(payload.pours[0].volume_ml, 0);
+  assert.equal(payload.pours[1].pour_order, 4);
+  assert.equal(payload.pours[1].volume_ml, null);
+  assert.ok(!a.queries.some(query => query.sql.includes('INSERT INTO brews')));
+});
+
+test('重新讀取修正後的詳情，再煮一杯沿用新豆款與原紀錄 ID', async () => {
+  const f = frontend();
+  const saved = {id:42,bean_id:7,H_I:'H',bean_weight:18,notes:'心得',aroma:4,pours:[]};
+  f.context.fetch = async url => ({
+    ok:true, json:async()=>url.endsWith('/brews/42') ? saved
+      : url.endsWith('/drippers') ? [] : [{id:7,beans_name:'正確豆款'}],
+  });
+  await f.run('loadDetail(42);');
+  await f.run('brewAgain()');
+  assert.equal(f.get('f-beans').value, '7');
+  assert.equal(f.run('sourceBrewId'), 42);
+  assert.equal(f.run('editingBrewId'), null);
+  assert.equal(f.get('f-notes').value, '');
+  assert.equal(f.run('scoreValues.aroma'), 0);
+});
+
+test('編輯不存在紀錄回傳 404，注水更新失敗則回滾整筆修改', async () => {
+  for (const failPour of [false, true]) {
+    const a = api(true, {existing: failPour ? {id:42,bean_id:3} : undefined, failPour});
+    const res = a.res();
+    await a.routes['PUT /api/brews/:id']({
+      params:{id:'42'}, body:{brew:{H_I:'H',bean_id:3},pours:[{pour_order:0,volume_ml:40}]},
+    },res);
+    assert.equal(res.code, failPour ? 500 : 404);
+    assert.ok(a.rolledBack());
+    assert.ok(!a.committed());
+  }
+});
+
+test('修正來源會同步所有後續沿用的豆款、快照及濾杯，僅更新來源本身的配方', async () => {
+  const descendants = [
+    {id:39,source_brew_id:38}, {id:40,source_brew_id:38},
+    {id:41,source_brew_id:39}, {id:99,source_brew_id:98},
+  ];
+  const a = api(true, {existing:{id:38,bean_id:7,dripper_id:8},descendants});
+  const res = a.res();
+  // Re-saving an already corrected source also repairs descendants from earlier edits.
+  await a.routes['PUT /api/brews/:id']({
+    params:{id:'38'},body:{brew:{H_I:'I',bean_id:7,dripper_id:8,grind:2,aroma:4,notes:'本杯心得'},pours:[]},
+  },res);
+  assert.equal(res.code, 200);
+  assert.equal(res.data.synced_count, 3);
+  assert.ok(a.committed());
+  const updates = a.queries.filter(query => query.sql.includes('WHERE id IN'));
+  assert.deepEqual(updates.flatMap(query => Array.from(query.params.at(-2))), [39,40,41]);
+  for (const query of updates) {
+    assert.deepEqual(Array.from(query.params).slice(0,-2), [7,'Test bean','Washed','Light',8]);
+    assert.doesNotMatch(query.sql, /grind|aroma|notes|starred|source_brew_id|brewed_at/);
+  }
+  const pours = a.queries.find(query => query.sql.startsWith('DELETE FROM pours'));
+  assert.equal(pours.params[0], 38);
+
+  const failed = api(true, {existing:{id:38,bean_id:3},descendants,failSync:true});
+  const error = failed.res();
+  await failed.routes['PUT /api/brews/:id']({
+    params:{id:'38'},body:{brew:{H_I:'H',bean_id:7,dripper_id:8},pours:[]},
+  },error);
+  assert.equal(error.code, 500);
+  assert.ok(failed.rolledBack());
+  assert.ok(!failed.committed());
+});
+
+test('詳情更換濾杯也向後同步，同步失敗會回滾整個修改', async () => {
+  const descendants = [{id:39,source_brew_id:38},{id:40,source_brew_id:39}];
+  for (const failSync of [false,true]) {
+    const a = api(true, {descendants,failSync});
+    const res = a.res();
+    await a.routes['PATCH /api/brews/:id/dripper']({
+      params:{id:'38'},body:{dripper_id:8},
+    },res);
+    assert.equal(res.code, failSync ? 500 : 200);
+    assert.equal(a.committed(), !failSync);
+    assert.equal(a.rolledBack(), failSync);
+    if (!failSync) {
+      assert.equal(res.data.synced_count, 2);
+      for (const query of a.queries.filter(query => query.sql.includes('WHERE id IN'))) {
+        assert.equal(query.params[0], 8);
+        assert.doesNotMatch(query.sql, /bean_id|grind|aroma|notes/);
+      }
+    }
+  }
+});
 
 test('新增 API 接受 nullable 來源、拒絕無效或不存在的來源', async () => {
   for (const source of [null, 42, '42', -1, 0, 2147483648]) {
@@ -226,7 +357,7 @@ test('新增 API 接受 nullable 來源、拒絕無效或不存在的來源', as
     if (source===null || source===42) {
       assert.equal(res.code,200);
       const insert=a.queries.find(q=>q.sql.includes('INSERT INTO brews'));
-      assert.equal(insert.params.at(-1),source);
+      assert.equal(insert.params.at(-2),source);
       assert.equal((insert.sql.match(/\?/g)||[]).length,insert.params.length);
       assert.equal(a.committed(),true);
     } else { assert.equal(res.code,400); assert.equal(a.queries.length,0); }
@@ -271,7 +402,7 @@ test('再煮一杯後修改參數：API 寫入修改後的新紀錄與注水資�
   const a = api();
   let savedResponse;
   f.context.fetch = async (url, options) => {
-    assert.equal(url, 'http://localhost:3001/api/brews');
+    assert.equal(url, '/api/brews');
     assert.equal(options.method, 'POST');
     const res = a.res();
     await a.routes['POST /api/brews']({body:JSON.parse(options.body)},res);
@@ -319,7 +450,34 @@ test('豆款介面標示用完狀態，保留補記選項，狀態切換送出 b
     return { ok: true, json: async () => options ? {} : beans };
   };
   await f.run('toggleBeanFinished(3, false)');
-  assert.equal(requests[0].url, 'http://localhost:3001/api/beans/3/finished');
+  assert.equal(requests[0].url, '/api/beans/3/finished');
   assert.equal(requests[0].options.method, 'PATCH');
   assert.deepEqual(JSON.parse(requests[0].options.body), { is_finished: false });
+});
+
+
+test('豆款與錯誤訊息中的 HTML 不能進入可執行標記或事件屬性', async () => {
+  const f = frontend();
+  const payload = `"><img src=x onerror=alert(1)><script>alert(2)</script>'`;
+  f.run(`currentBrew = {id:42,H_I:'H',beans_display:${JSON.stringify(payload)},process:${JSON.stringify(payload)},roast_level:${JSON.stringify(payload)}}; renderDetail(currentBrew);`);
+  const html = f.get('detail-content').innerHTML;
+  assert.ok(!html.includes('<img')); assert.ok(!html.includes('<script'));
+  assert.match(html,/&lt;img/); assert.match(html,/openDeleteModal\(currentBrew.id/);
+  f.context.fetch = async () => { throw new Error(payload); };
+  await f.run('loadList()');
+  assert.ok(!f.get('list-error').innerHTML.includes('<img'));
+  assert.match(f.get('list-error').innerHTML,/&lt;img/);
+});
+
+test('備註中的引號、HTML 與 javascript URL 維持文字，HTTP 連結用 DOM 安全建立', () => {
+  const f = frontend();
+  const notes = 'https://example.com/" onclick="alert(1) <img src=x onerror=alert(2)> javascript:alert(3)';
+  f.run(`renderNotes(document.getElementById('note-test'), ${JSON.stringify(notes)})`);
+  const nodes = f.get('note-test').children;
+  assert.equal(nodes.map(node=>node.textContent).join(''),notes);
+  const links=nodes.filter(node=>node.tagName==='a');
+  assert.equal(links.length,1); assert.equal(links[0].href,'https://example.com/');
+  assert.equal(links[0].rel,'noopener noreferrer');
+  assert.ok(nodes.every(node=>['a','#text'].includes(node.tagName)));
+  assert.equal(links[0].onclick,undefined);
 });

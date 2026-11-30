@@ -1,4 +1,5 @@
 const mysql = require('mysql2/promise');
+const { databaseConfig } = require('../db-config');
 const fixtures = require('./demo-data');
 const { sqlFilters, beanMatches, baseMatches, refinementMatches } = require('./search');
 
@@ -37,9 +38,9 @@ function createDemoRepository() {
 
 function createMysqlRepository(env = process.env, injectedPool) {
   const pool = injectedPool || mysql.createPool({
-    host: env.DB_HOST || 'localhost', port: Number(env.DB_PORT || 3306),
+    ...databaseConfig(env),
     user: env.MCP_DB_USER || env.DB_USER || 'root', password: env.MCP_DB_PASSWORD ?? env.DB_PASSWORD ?? '',
-    database: env.DB_NAME || 'coffee', connectionLimit: 4, connectTimeout: 5000,
+    connectionLimit: 4, connectTimeout: 5000,
     waitForConnections: true, queueLimit: 20, dateStrings: true,
   });
   const select = `b.*, mb.id AS master_id, mb.beans_name AS master_name,
@@ -50,7 +51,8 @@ function createMysqlRepository(env = process.env, injectedPool) {
     try {
       await conn.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       await conn.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
-      const query = async (sql, params = []) => (await conn.query({ sql, timeout: 10000 }, params))[0];
+      // Private callbacks supply fixed SQL fragments; all search input is passed separately in params.
+      const query = async (sql, params = []) => (await conn.query({ sql, timeout: 10000 }, params))[0]; // nosemgrep: javascript.lang.security.audit.sqli.node-mysql-sqli.node-mysql-sqli
       const result = await callback(query);
       await conn.commit();
       return result;

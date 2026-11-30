@@ -64,7 +64,7 @@ function api({ beanExists = true, beanUsed = false, connectionFails = false, dri
   const query = async (sql, params) => {
     queries.push({ sql, params });
     if (!dripperExists && (
-      (sql.includes('INSERT INTO brews') && params.at(-2) !== null) ||
+      (sql.includes('INSERT INTO brews') && params.at(-3) !== null) ||
       (sql.startsWith('UPDATE brews SET dripper_id') && params[0] !== null)
     )) {
       throw Object.assign(new Error('fk_brews_dripper'), { code: 'ER_NO_REFERENCED_ROW_2' });
@@ -72,34 +72,39 @@ function api({ beanExists = true, beanUsed = false, connectionFails = false, dri
     if (dripperUsed && sql.startsWith('DELETE FROM drippers')) {
       throw Object.assign(new Error('fk_brews_dripper'), { code: 'ER_ROW_IS_REFERENCED_2' });
     }
+    if (sql.startsWith('SELECT id FROM drippers')) return [dripperExists ? [{ id: 8 }] : []];
     if (sql.startsWith('SELECT id FROM myBeans')) return [beanExists ? [{ id: 3 }] : []];
     if (sql.includes('FROM myBeans WHERE id')) return [beanExists ? [{ beans_name: '豆', process: null, roast_level: null, is_finished: 1 }] : []];
     if (sql.startsWith('SELECT id FROM brews WHERE bean_id')) return [beanUsed ? [{ id: 42 }] : []];
+    if (sql.includes('WHERE source_brew_id IN')) return [[]];
+    if (sql.startsWith('SELECT id FROM brews WHERE id')) return [beanExists ? [{id:3}] : []];
     return [{ insertId: 100, affectedRows: beanExists ? 1 : 0 }];
   };
   const conn = { query, beginTransaction: async () => {}, release() {},
     rollback: async () => { rolledBack = true; }, commit: async () => { committed = true; } };
-  const app = { use() {}, listen() {} };
+  const app = { use() {}, disable() {}, set() {}, listen() {} };
   for (const method of ['get', 'post', 'patch', 'put', 'delete']) {
     app[method] = (route, handler) => { routes[`${method.toUpperCase()} ${route}`] = handler; };
   }
   const express = Object.assign(() => app, { json() {}, static() {} });
   const mocks = {
-    express, cors: () => {},
+    express, './auth': { installAuth() {} },
     'mysql2/promise': { createPool: () => ({ query, getConnection: async () => {
       if (connectionFails) throw new Error('offline');
       return conn;
     } }) },
   };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../backend/server.js'), 'utf8'), {
+  const context = { module: { exports: {} },
     require: name => mocks[name] ?? (name.startsWith('.') ? require(path.join(__dirname, '../backend', name)) : require(name)),
     process: { env: {} }, __dirname: path.join(__dirname, '../backend'), console,
-  });
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../backend/app.js'), 'utf8'), context);
+  context.module.exports.createApp();
   return {
     queries, committed: () => committed, rolledBack: () => rolledBack,
     async call(route, body, id = '3') {
       const res = { code: 200, status(code) { this.code = code; return this; }, json(data) { this.data = data; return this; } };
-      await routes[route]({ body, params: { id } }, res);
+      await routes[route]({ body, params: { id }, user: { id: 1, role: 'user' } }, res);
       return res;
     },
   };
@@ -144,8 +149,9 @@ test('濾杯可新增、補記與清除，已被沖煮引用時拒絕刪除', as
   for (const id of [created.data.id, null]) {
     const result = await a.call('PATCH /api/brews/:id/dripper', { dripper_id: id }, '42');
     assert.equal(result.code, 200);
-    assert.match(a.queries.at(-1).sql, /^UPDATE brews SET dripper_id = \? WHERE id = \?$/);
-    assert.equal(a.queries.at(-1).params[0], id);
+    const update = a.queries.findLast(query => query.sql.startsWith('UPDATE brews SET dripper_id'));
+    assert.match(update.sql, /^UPDATE brews SET dripper_id = \? WHERE id = \? AND owner_id = \?$/);
+    assert.equal(update.params[0], id);
   }
   assert.equal((await api({ dripperUsed: true }).call('DELETE /api/drippers/:id')).code, 409);
   assert.equal((await a.call('DELETE /api/drippers/:id')).code, 200);

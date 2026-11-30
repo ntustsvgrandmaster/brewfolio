@@ -27,8 +27,15 @@ public record DbConfig
 // 檔名格式：V001__init_schema.sql
 record MigrationFile(string Version, string Description, string Sql);
 
-public class Migrator(DbConfig config)
+public class Migrator
 {
+    private readonly DbConfig config;
+
+    public Migrator(DbConfig config)
+    {
+        this.config = config;
+    }
+
     // ── 公開入口 ──────────────────────────────────────────
     public async Task RunAsync()
     {

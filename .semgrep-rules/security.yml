@@ -1,0 +1,29 @@
+rules:
+  - id: coffee-unescaped-record-in-html
+    languages: [javascript]
+    severity: ERROR
+    message: Escape record text and error messages with escAttr, or insert them with textContent instead of HTML.
+    metadata:
+      cwe: ["CWE-79: Cross-site Scripting"]
+    mode: taint
+    pattern-sources:
+      - pattern: $RECORD.beans_display
+      - pattern: $RECORD.beans_name
+      - pattern: $RECORD.process
+      - pattern: $RECORD.roast_level
+      - pattern: $ERROR.message
+      - pattern: $ERROR.stack
+    pattern-sanitizers:
+      - pattern: escAttr(...)
+      - pattern: $VALUES.map(escAttr)
+    pattern-sinks:
+      - patterns:
+          - pattern: $ELEMENT.innerHTML = $VALUE
+          - focus-metavariable: $VALUE
+  - id: coffee-html-string-linkification
+    languages: [javascript]
+    severity: ERROR
+    message: Build links with createElement, href and textContent; do not rewrite innerHTML strings from notes.
+    metadata:
+      cwe: ["CWE-79: Cross-site Scripting"]
+    pattern: $ELEMENT.innerHTML = $ELEMENT.innerHTML.replace(...)

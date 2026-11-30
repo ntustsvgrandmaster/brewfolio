@@ -1,4 +1,5 @@
 node_modules/
+.security/
 .DS_Store
 **/bin/
 **/obj/
