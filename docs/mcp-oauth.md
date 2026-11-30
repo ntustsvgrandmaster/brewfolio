@@ -52,7 +52,7 @@
 
 授權不能超過建立它的網站 Session 有效期。使用者登出該 Session、改密碼或被停用時，Session 刪除會透過外鍵一併撤銷對應授權、授權碼及 token；即使重新啟用帳號，舊 token 也不會復活。過期 Session 仍每次檢查到期時間，不必等清理才失效。登入後「變更密碼」頁也可按「撤銷我的所有 MCP 授權」，之後需重新同意。
 
-回傳路徑只允許同站 `/authorize`，避免登入後 open redirect。授權頁不載入外部腳本、圖片或字型，使用 no-store、no-referrer、frame 防護及 CSP；client 名稱、使用者名稱、返回網址與 hidden 欄位均做 HTML 跳脫。授權頁的外部 callback 只使用先前已通過註冊清單驗證的 redirect_uri。
+回傳路徑只允許同站 `/authorize`，避免登入後 open redirect。授權頁不載入外部腳本、圖片或字型，使用 no-store、frame 防護及 CSP；client 名稱、使用者名稱、返回網址與 hidden 欄位均做 HTML 跳脫。授權表單頁的 Referrer-Policy 為 same-origin，保留同站 POST 的 Origin 驗證，對外不傳送 Referer；其他授權導向回應仍使用 no-referrer。不能把表單頁改成 no-referrer，否則瀏覽器可能送出 Origin: null，被來源檢查拒絕。授權頁的外部 callback 只使用先前已通過註冊清單驗證的 redirect_uri。
 
 網站的 Session API 與 CSRF 規則沒有因 MCP 而放寬。OAuth token/registration discovery 使用 SDK 的 OAuth CORS；`/mcp` 額外允許的瀏覽器來源須明確放在 `MCP_ALLOWED_ORIGINS`，server-to-server client 不需 Origin。
 

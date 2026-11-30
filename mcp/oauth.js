@@ -189,7 +189,10 @@ function createOAuthProvider(pool, env) {
       const session=await webSession(req),row=await pending(req,session);
       if (!row) return res.status(404).send('授權請求已失效，請從 MCP 用戶端重新連線。');
       const callbackOrigin=new URL(row.params.redirectUri).origin;
-      res.set('Content-Security-Policy',`default-src 'none'; style-src 'self'; form-action 'self' ${callbackOrigin}; base-uri 'none'; frame-ancestors 'none'`);
+      // no-referrer makes native form POSTs send Origin: null in browsers. Keep same-origin
+      // submissions verifiable, while still suppressing referrers to external callbacks.
+      res.set({'Referrer-Policy':'same-origin',
+        'Content-Security-Policy':`default-src 'none'; style-src 'self'; form-action 'self' ${callbackOrigin}; base-uri 'none'; frame-ancestors 'none'`});
       res.type('html').send(`<!doctype html><html lang="zh-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>授權讀取咖啡日誌</title><link rel="stylesheet" href="/auth.css"><link rel="stylesheet" href="/oauth.css"></head><body><main class="auth-screen"><form class="auth-card" method="post" action="/oauth/consent"><p class="auth-eyebrow">BREWFOLIO · MCP</p><h1>允許讀取你的咖啡日誌？</h1><p class="auth-copy">${html(row.metadata.client_name || 'MCP 用戶端')} 希望以「${html(session.display_name)}」的身份，唯讀查看你的豆款、沖煮與注水紀錄，包括備註。不能修改資料，也不能讀取其他人的紀錄。</p><p class="auth-hint">授權返回位置：${html(row.params.redirectUri)}</p><input type="hidden" name="request" value="${html(row.request)}"><input type="hidden" name="csrf" value="${html(session.csrf_token)}"><button class="auth-primary" name="decision" value="allow">允許唯讀存取</button><button class="auth-secondary auth-wide" name="decision" value="deny">取消</button></form></main></body></html>`);
     }));
     app.post('/oauth/consent',express.urlencoded({extended:false,limit:'8kb'}),safe(async(req,res)=>{

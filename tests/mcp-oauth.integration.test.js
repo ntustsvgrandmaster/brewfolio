@@ -71,6 +71,8 @@ test('OAuth 驗證身份決定所有 MCP 個人資料範圍',{
     assert.equal(consent.pathname,'/oauth/consent');
     const res=await fetch(consent,{headers:{Cookie:session.cookie}});
     assert.equal(res.status,200);
+    // Real browser forms with no-referrer send Origin: null and fail strict CSRF checks.
+    assert.equal(res.headers.get('referrer-policy'),'same-origin');
     const page=await res.text();assert.ok(page.includes('唯讀'));assert.ok(page.includes('不能讀取其他人'));
     const csrf=page.match(/name="csrf" value="([^"]+)"/)[1];
     const approved=await fetch(base+'/oauth/consent',{method:'POST',redirect:'manual',
@@ -175,6 +177,16 @@ test('OAuth 驗證身份決定所有 MCP 個人資料範圍',{
     const response=await fetch(base+'/oauth/consent',{method:'POST',headers:{Cookie:alice.cookie,Origin:'https://evil.example','Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)});
     assert.equal(response.status,403);
     const wrong=await fetch(base+'/oauth/consent',{method:'POST',headers:{Cookie:alice.cookie,Origin:base,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({...body,csrf:'wrong'})});assert.equal(wrong.status,403);
+    for(const headers of [
+      {Cookie:alice.cookie,Origin:'null','Sec-Fetch-Site':'same-origin'},
+      {Cookie:alice.cookie,Origin:base,'Sec-Fetch-Site':'cross-site'},
+      {Origin:base},
+    ]){
+      const rejected=await fetch(base+'/oauth/consent',{method:'POST',headers:{...headers,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)});
+      assert.equal(rejected.status,403);
+    }
+    // Rejected submissions do not consume or approve the request; the genuine form still works.
+    const allowed=await approve(start,alice);assert.ok(allowed.callback.searchParams.get('code'));
   });
   await t.test('Refresh 輪替及重放、client 撤銷、使用者撤銷只影響自己的授權',async()=>{
     const original=await authorize(alice);

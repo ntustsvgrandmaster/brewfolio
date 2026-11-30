@@ -66,3 +66,11 @@ TiDB v8.5.3 serverless 對原本的 `SELECT ... FOR SHARE` 回傳 `ER_NOT_SUPPOR
 以正式 TiDB 的唯讀 metadata 確認 V001～V005 已套用、V006 尚未套用；原語法的 EXPLAIN 重現錯誤，修正後 9 個鎖定查詢的 EXPLAIN 全數通過。這些查驗沒有執行雲端寫入。獨立本機 DB + HTTP 回歸測試涵蓋只有 V005 的新註冊帳號，建立豆款與濾杯後新增、沿用、編輯沖煮與注水，以及刪除未使用豆款；測試另模擬 TiDB 拒絕共享鎖語法。完整 `npm run check:deploy` 為 74 項通過、0 失敗、0 跳過，Semgrep 0 警示、0 解析錯誤，沒有新增掃描例外。
 
 此修正不需新 migration，V006 僅供 MCP OAuth。Render 尚需部署此版本，再以測試帳號驗收實際儲存；本輪沒有推送或部署。
+
+## OAuth 原生表單來源驗證修正（2026-11-30）
+
+原授權表單使用 Referrer-Policy: no-referrer，真實瀏覽器同站送出表單時帶入 Origin: null，即使已登入仍被嚴格來源驗證以 403 拒絕。本機測試使用者已重現同樣錯誤；之前的 HTTP 整合測試手動指定 Origin，沒有涵蓋這個瀏覽器行為。
+
+僅將授權表單 GET 回應的政策改為 same-origin，保留同站表單 Origin 並阻止向外部 callback 洩漏 Referer；POST 與其他授權導向回應仍維持 no-referrer。Session、CSRF、Origin、Sec-Fetch-Site 與使用者綁定檢查不放寬，也不接受 Origin: null。
+
+本機真實瀏覽器修正後，表單送出 Origin 為本站，取消授權可通過驗證並以 303 返回 callback，沒有建立授權。完整 code / PKCE / token 的同意流程另由獨立 DB + HTTP 整合測試驗證，並檢查政策標頭、null Origin、跨站、缺 Session 與錯誤 CSRF 仍被拒絕。`npm run check:deploy`：74 項通過、0 失敗、0 跳過；Semgrep 0 警示、0 解析錯誤。此修正不需 migration，正式 ChatGPT 授權仍需部署後重新開始驗收。
