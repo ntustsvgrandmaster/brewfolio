@@ -178,6 +178,7 @@ test('MySQL 搜尋使用參數及唯讀交易，摘要不因分頁或額外條�
     async query(arg, params) {
       const sql = typeof arg === 'string' ? arg : arg.sql;
       calls.push({ sql, params });
+      if (sql === 'SELECT VERSION() AS version') return [[{ version: '8.0.36' }]];
       if (sql.includes('COUNT(*) AS total')) return [[{ total: 0 }]];
       return [[]];
     },
@@ -198,6 +199,30 @@ test('MySQL 搜尋使用參數及唯讀交易，摘要不因分頁或額外條�
   assert.deepEqual(summary.params, [1, 4, '%花=_香=%%', 'I', '2026-10-01 00:00:00', '2026-10-31', 7, "%A=%' OR 1==1 --%"]);
   assert.ok(!summary.sql.includes('LIMIT ?'));
   assert.ok(committed && released);
+});
+
+test('版本偵測失敗會釋放連線並允許重試；交易失敗不降級成無保護讀取', async () => {
+  for(const failAt of ['version','snapshot']) {
+    const calls=[];let first=true,releases=0,rollbacks=0;
+    const conn={query:async(arg)=>{
+      const sql=typeof arg==='string'?arg:arg.sql;calls.push(sql);
+      if(sql==='SELECT VERSION() AS version') {
+        if(first && failAt==='version') throw Object.assign(new Error('Unavailable'),{code:'ECONNRESET'});
+        return [[{version:'8.0.36'}]];
+      }
+      if(first && failAt==='snapshot' && /^START TRANSACTION/.test(sql)) throw Object.assign(new Error('Not supported'),{code:'ER_PARSE_ERROR'});
+      return [[]];
+    },commit:async()=>{},rollback:async()=>{rollbacks++;},release:()=>{releases++;}};
+    const pool={getConnection:async()=>conn,end:async()=>{}};
+    const repo=createMysqlRepository({},pool,verifiedOAuthIdentity(7));
+    await assert.rejects(repo.get(1),{code:failAt==='version'?'ECONNRESET':'ER_PARSE_ERROR'});
+    assert.equal(releases,1);assert.equal(rollbacks,1);
+    assert.ok(!calls.some(sql=>sql.includes('FROM brews')));
+    assert.ok(!calls.includes('START TRANSACTION WITH CONSISTENT SNAPSHOT'));
+    first=false;
+    assert.equal(await repo.get(1),null);assert.equal(releases,2);
+    assert.equal(calls.filter(sql=>sql==='SELECT VERSION() AS version').length,failAt==='version'?2:1);
+  }
 });
 
 test('HTTP 真的完成 MCP initialize、tools/list 及 tools/call，並拒絕錯誤 Host/Origin', async t => {

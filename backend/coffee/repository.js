@@ -4,6 +4,21 @@ const { ownerForIdentity } = require('../../mcp/identity');
 const fixtures = require('./demo-data');
 const { sqlFilters, beanMatches, baseMatches, refinementMatches } = require('./search');
 
+// A pool connects to one server kind. Detect it from the server, never a tool argument.
+const databaseKinds = new WeakMap();
+async function databaseKind(pool, conn) {
+  if (!databaseKinds.has(pool)) {
+    databaseKinds.set(pool, (async () => {
+      const [[row]] = await conn.query('SELECT VERSION() AS version');
+      if (typeof row?.version !== 'string') throw new Error('Database version unavailable');
+      return /tidb/i.test(row.version) ? 'tidb' : 'mysql';
+    })());
+  }
+  const pending = databaseKinds.get(pool);
+  try { return await pending; }
+  catch (error) { if (databaseKinds.get(pool) === pending) databaseKinds.delete(pool); throw error; }
+}
+
 function createDemoRepository() {
   const attach = brew => {
     const bean = fixtures.beans.find(bean => bean.id === brew.bean_id);
@@ -51,12 +66,15 @@ function createMysqlRepository(env = process.env, injectedPool, identity) {
     CASE WHEN source.owner_id = b.owner_id THEN b.source_brew_id ELSE NULL END AS source_brew_id`;
   const from = `FROM brews b LEFT JOIN myBeans mb ON mb.id = b.bean_id AND mb.owner_id = b.owner_id
     LEFT JOIN brews source ON source.id = b.source_brew_id AND source.owner_id = b.owner_id`;
-  // Each operation uses a consistent read-only snapshot. No INSERT/UPDATE/DELETE is exposed.
+  // Each operation uses a consistent snapshot and fixed SELECTs only. MySQL also enforces
+  // READ ONLY; TiDB rejects that clause (or treats it as a no-op). Do not enable no-op mode.
   async function read(callback) {
     const conn = await pool.getConnection();
     try {
+      const kind = await databaseKind(pool, conn);
       await conn.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-      await conn.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+      await conn.query(kind === 'tidb' ? 'START TRANSACTION WITH CONSISTENT SNAPSHOT'
+        : 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
       // Private callbacks supply fixed SQL fragments; all search input is passed separately in params.
       const query = async (sql, params = []) => (await conn.query({ sql, timeout: 10000, dateStrings: true }, params))[0]; // nosemgrep: javascript.lang.security.audit.sqli.node-mysql-sqli.node-mysql-sqli
       const result = await callback(query);

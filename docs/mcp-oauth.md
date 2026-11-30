@@ -23,7 +23,7 @@
 
 ## 查詢限制
 
-所有實際資料查詢均為參數化 SELECT，並使用唯讀一致性快照交易。
+所有實際資料查詢均為參數化、固定的 SELECT，並使用一致性快照交易。伺服器種類由 SELECT VERSION() 偵測，按 pool 快取，不由工具參數指定。MySQL 額外使用資料庫的 READ ONLY 交易；TiDB 不支援該選項，使用其支援的 START TRANSACTION WITH CONSISTENT SNAPSHOT，唯讀性來自固定 SELECT 與可選的 SELECT-only DB 帳號。不開啟 TiDB 的 no-op 模式，也不因一般 SQL／連線失敗而改成沒有交易的查詢。
 
 - 搜尋與總數：固定加入 `brews.owner_id = 已驗證的使用者`，再套用豆款、日期、分頁等條件。
 - 豆款主檔與摘要：限制 `myBeans.owner_id`，join brews 時要求擁有者相同，含沒有紀錄的豆款、平均與星標計數。
@@ -65,7 +65,7 @@
 - 錯 resource、scope、PKCE、redirect_uri、client、共用 token、過期與取消授權均遭拒絕。
 - Refresh 輪替/重放、撤銷、登出、改密碼、停用及重新啟用不會保留舊權限。
 
-本次 `npm run check:deploy`：74 項測試通過、0 失敗、0 跳過（含 TiDB 儲存相容性回歸測試）；Semgrep 執行 288 條規則、掃描 51 個檔案，0 警示、0 解析錯誤。另以 `npm run mcp:check` 確認虛構資料的 stdio 示範正常。
+本次 `npm run check:deploy`：75 項測試通過、0 失敗、0 跳過（含 TiDB 儲存與 MCP 快照相容性回歸測試）；Semgrep 執行 288 條規則、掃描 51 個檔案，0 警示、0 解析錯誤。另以 `npm run mcp:check` 確認虛構資料的 stdio 示範正常。
 
 自動測試使用可丟棄的本機 DB，不接觸正式 TiDB 或使用者的真實帳密。本機瀏覽器已核對從登入返回授權頁、授權對象與唯讀說明，以及 Tab / Shift–Tab 焦點。窄螢幕與完整無障礙驗收尚未執行。
 

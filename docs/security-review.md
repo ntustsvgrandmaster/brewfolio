@@ -74,3 +74,11 @@ TiDB v8.5.3 serverless 對原本的 `SELECT ... FOR SHARE` 回傳 `ER_NOT_SUPPOR
 僅將授權表單 GET 回應的政策改為 same-origin，保留同站表單 Origin 並阻止向外部 callback 洩漏 Referer；POST 與其他授權導向回應仍維持 no-referrer。Session、CSRF、Origin、Sec-Fetch-Site 與使用者綁定檢查不放寬，也不接受 Origin: null。
 
 本機真實瀏覽器修正後，表單送出 Origin 為本站，取消授權可通過驗證並以 303 返回 callback，沒有建立授權。完整 code / PKCE / token 的同意流程另由獨立 DB + HTTP 整合測試驗證，並檢查政策標頭、null Origin、跨站、缺 Session 與錯誤 CSRF 仍被拒絕。`npm run check:deploy`：74 項通過、0 失敗、0 跳過；Semgrep 0 警示、0 解析錯誤。此修正不需 migration，正式 ChatGPT 授權仍需部署後重新開始驗收。
+
+## TiDB MCP 快照交易相容性修正（2026-11-30）
+
+分享對話中的 search_brews、get_brew、compare_brews 均回 DATA_UNAVAILABLE。以 TiDB v8.5.3 serverless 的無資料寫入查驗重現：START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY 回 ER_PARSE_ERROR（1064）；單獨 START TRANSACTION READ ONLY 也回 ER_NOT_SUPPORTED_YET（1235），不能靠拆開語句解決。V001～V006 均已套用。
+
+Repository 依實際 SELECT VERSION() 偵測資料庫種類，按 pool 快取。MySQL 保留 READ ONLY 快照，TiDB 改用支援的 START TRANSACTION WITH CONSISTENT SNAPSHOT；兩者都只執行模組內固定、參數化且綁定 OAuth owner 的 SELECT。沒有開啟 tidb_enable_noop_functions，沒有重試成無交易讀取，沒有以任意 owner 或共用 token 繞過 OAuth。TiDB 的交易本身不強制 READ ONLY；需 DB 層級限制時，設定僅具 SELECT 權限的 MCP_DB_USER，而授權 metadata 仍由網站 pool 處理。
+
+修正後使用實際 repository 交易分支在 TiDB 成功啟動兩個快照，將資料 SELECT 替換為 EXPLAIN 的 5 個查驗全數通過；沒有取回真實使用者紀錄或寫入雲端。完整 OAuth + MCP 整合測試使用獨立本機 MySQL，模擬 TiDB 拒絕 READ ONLY 的限制，涵蓋三個工具、注水及跨帳號拒絕。另驗證 MySQL 保留 READ ONLY、版本偵測失敗可重試且釋放連線、交易失敗不降級讀取。`npm run check:deploy`：75 項通過、0 失敗、0 跳過；Semgrep 0 警示、0 解析錯誤，沒有新增例外。此修正不需 migration，正式 ChatGPT 資料查詢需部署後驗收。
