@@ -22,16 +22,17 @@ test('OAuth 驗證身份決定所有 MCP 個人資料範圍',{
   const root=await mysql.createConnection(config), db=`coffee_oauth_test_${randomBytes(8).toString('hex')}`;
   await root.query(`CREATE DATABASE ${db}`);
   const actualPool=mysql.createPool({...config,database:db,connectionLimit:8});
+  const [[serverInfo]]=await actualPool.query('SELECT VERSION() AS version');
+  const expectedSnapshot=/TiDB/i.test(serverInfo.version)?'START TRANSACTION WITH CONSISTENT SNAPSHOT'
+    :'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY';
   const transactionStarts=[];
-  // Run the complete OAuth -> MCP -> SQL flow against a real DB with TiDB's capability boundary.
+  // Run against the configured real engine; do not spoof its version or accepted syntax.
   const pool={query:actualPool.query.bind(actualPool),end:()=>actualPool.end(),getConnection:async()=>{
     const conn=await actualPool.getConnection();
     return {beginTransaction:()=>conn.beginTransaction(),commit:()=>conn.commit(),rollback:()=>conn.rollback(),release:()=>conn.release(),
       query:async(sql,params)=>{
-        if(sql==='SELECT VERSION() AS version') return [[{version:'8.0.11-TiDB-v8.5.3-serverless'}]];
         if(typeof sql==='string' && /^START TRANSACTION/.test(sql)) {
           transactionStarts.push(sql);
-          if(sql.includes('READ ONLY')) throw Object.assign(new Error('TiDB rejects READ ONLY'),{code:'ER_PARSE_ERROR'});
         }
         return conn.query(sql,params);
       },
@@ -141,7 +142,7 @@ test('OAuth 驗證身份決定所有 MCP 個人資料範圍',{
     const adminMcp=await mcp(await authorize(admin));
     const adminResult=await call(adminMcp,'search_brews',{});assert.equal(adminResult.structuredContent.total_matching_brews,2);
     assert.ok(transactionStarts.length>0);
-    assert.ok(transactionStarts.every(sql=>sql==='START TRANSACTION WITH CONSISTENT SNAPSHOT'));
+    assert.ok(transactionStarts.every(sql=>sql===expectedSnapshot));
     assert.ok(adminResult.structuredContent.brews.every(row=>[ad.first,ad.second].includes(row.id)));
     const filtered=await call(aliceMcp,'search_brews',{bean_id:b.bean});assert.equal(filtered.structuredContent.total_matching_brews,0);assert.deepEqual(filtered.structuredContent.beans,[]);
     const first=await call(aliceMcp,'search_brews',{limit:1});assert.equal(first.structuredContent.total_matching_brews,2);assert.equal(first.structuredContent.has_more,true);

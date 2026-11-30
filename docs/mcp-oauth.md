@@ -65,7 +65,7 @@
 - 錯 resource、scope、PKCE、redirect_uri、client、共用 token、過期與取消授權均遭拒絕。
 - Refresh 輪替/重放、撤銷、登出、改密碼、停用及重新啟用不會保留舊權限。
 
-本次 `npm run check:deploy`：75 項測試通過、0 失敗、0 跳過（含 TiDB 儲存與 MCP 快照相容性回歸測試）；Semgrep 執行 288 條規則、掃描 51 個檔案，0 警示、0 解析錯誤。另以 `npm run mcp:check` 確認虛構資料的 stdio 示範正常。
+完整測試已分別在 MySQL 與真實 TiDB v8.5.3 執行，各 78 項通過、0 失敗、0 跳過；Semgrep 0 警示、0 解析錯誤。所有 API 與 SQL 呼叫覆蓋、CLI、正式站唯讀計畫查驗及限制見 [TiDB 全面檢查](tidb-compatibility.md)。另以 `npm run mcp:check` 確認虛構資料的 stdio 示範正常。
 
 自動測試使用可丟棄的本機 DB，不接觸正式 TiDB 或使用者的真實帳密。本機瀏覽器已核對從登入返回授權頁、授權對象與唯讀說明，以及 Tab / Shift–Tab 焦點。窄螢幕與完整無障礙驗收尚未執行。
 

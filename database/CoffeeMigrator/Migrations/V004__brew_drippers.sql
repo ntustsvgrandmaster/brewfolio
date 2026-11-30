@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS `drippers` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 ALTER TABLE `brews`
-  ADD COLUMN `dripper_id` INT DEFAULT NULL,
+  ADD COLUMN `dripper_id` INT DEFAULT NULL;
+ALTER TABLE `brews`
   ADD CONSTRAINT `fk_brews_dripper` FOREIGN KEY (`dripper_id`)
     REFERENCES `drippers` (`id`) ON DELETE RESTRICT;

@@ -203,7 +203,9 @@ function installAuth(app, pool, env = process.env) {
       await conn.beginTransaction();
       // Serialize administrator status changes; concurrent disables cannot remove every admin.
       await conn.query("SELECT id FROM users WHERE role = 'admin' ORDER BY id FOR UPDATE");
-      const [[actor]] = await conn.query('SELECT role, active FROM users WHERE id = ?', [req.user.id]);
+      // Re-read current state after waiting for the admin locks. TiDB's ordinary
+      // repeatable-read SELECT can still see the pre-lock snapshot here.
+      const [[actor]] = await conn.query('SELECT role, active FROM users WHERE id = ? FOR UPDATE', [req.user.id]);
       if (!actor?.active || actor.role !== 'admin') {
         await conn.rollback();
         return res.status(403).json({ error: '需要管理員權限' });

@@ -58,6 +58,8 @@ TiDB Cloud 主機未開啟 TLS 時會拒絕連線，不需要 private key。
 GitHub 自動檢查流程已放在 `.github/workflows/security.yml`，推送後生效；
 Render 的 Auto Deploy 設為 **After CI Checks Pass** 才會等待檢查通過。
 掃描結果、誤報判斷及使用方式見 [安全檢查紀錄](docs/security-review.md)。
+GitHub 同時驗證 MySQL 與真實 TiDB v8.5.3，涵蓋所有 REST API 與 SQL 呼叫位置；
+本機重跑方式及相容性範圍見 [TiDB 全面檢查](docs/tidb-compatibility.md)。
 
 - 安裝指令：`npm ci --omit=dev`；啟動指令：`npm start`。執行環境需 Node.js 22.9 以上。
 - 正式環境設定 `NODE_ENV=production` 與 `APP_ORIGIN=https://你的服務.onrender.com`（不含結尾 `/`），
@@ -74,7 +76,7 @@ Render 的 Auto Deploy 設為 **After CI Checks Pass** 才會等待檢查通過�
   應先在 TiDB Cloud 重設密碼，並撤銷或輪替相關金鑰；刪除檔案不會移除 Git 歷史。
 
 `npm start` 不會執行資料遷移或建立帳號。`db:migrate` 使用 Node.js，且會修改資料庫；
-舊的 .NET 遷移專案保留作參考，不需在 Render 安裝 .NET。
+舊的 .NET 遷移入口已委派給同一個 Node runner，需要原始碼與 Node；不需在 Render 安裝 .NET。
 
 需要讓 MCP 讀取個人資料時，先套用 V006，再設 `MCP_ENABLED=true`，由網站提供 OAuth `/mcp`。
 帳號與資料隔離、啟用及撤銷流程見 [MCP OAuth](docs/mcp-oauth.md)。

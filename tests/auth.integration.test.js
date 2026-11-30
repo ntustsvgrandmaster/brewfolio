@@ -65,7 +65,7 @@ test('尚未套用 V006 的新帳號仍可建立、沿用與編輯自己的沖�
   assert.equal(tables.count,0);
 });
 
-test('真實本機 MySQL：遷移、登入、Session、管理員與擁有者權限', {
+test('真實本機資料庫：遷移、登入、Session、管理員與擁有者權限', {
   skip: !process.env.AUTH_TEST_MYSQL_SOCKET && !process.env.AUTH_TEST_MYSQL_PORT,
   timeout: 60000,
 }, async t => {

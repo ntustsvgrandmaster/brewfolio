@@ -49,7 +49,53 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '8.0.x'
       - run: npm ci
       - run: npm test
         env:
           AUTH_TEST_MYSQL_PORT: '3306'
+          TEST_DOTNET: '1'
+  tidb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '8.0.x'
+      - run: npm ci
+      - name: Start disposable TiDB v8.5.3
+        shell: bash
+        env:
+          TIUP_HOME: ${{ runner.temp }}/coffee-tiup
+        run: |
+          mkdir -p "$TIUP_HOME/bin" "$RUNNER_TEMP/coffee-tidb/data" "$RUNNER_TEMP/coffee-tidb/tmp"
+          curl --fail --silent --show-error --location https://tiup-mirrors.pingcap.com/tiup-linux-amd64.tar.gz --output "$RUNNER_TEMP/tiup.tar.gz"
+          tar -xzf "$RUNNER_TEMP/tiup.tar.gz" -C "$TIUP_HOME/bin"
+          "$TIUP_HOME/bin/tiup" mirror set https://tiup-mirrors.pingcap.com
+          "$TIUP_HOME/bin/tiup" install tidb:v8.5.3
+          "$TIUP_HOME/components/tidb/v8.5.3/tidb-server" \
+            --store=unistore --path="$RUNNER_TEMP/coffee-tidb/data" --temp-dir="$RUNNER_TEMP/coffee-tidb/tmp" \
+            --host=127.0.0.1 -P 14400 --socket="$RUNNER_TEMP/coffee-tidb/tidb.sock" \
+            --status-host=127.0.0.1 --status=14080 --metrics-interval=0 \
+            --log-file="$RUNNER_TEMP/coffee-tidb/tidb.log" --log-slow-query="$RUNNER_TEMP/coffee-tidb/slow.log" \
+            > "$RUNNER_TEMP/coffee-tidb/stdout.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/coffee-tidb/pid"
+      - name: Verify real TiDB and every DB API
+        run: npm run test:tidb
+        env:
+          AUTH_TEST_MYSQL_PORT: '14400'
+          TEST_DOTNET: '1'
+      - name: Stop disposable TiDB
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/coffee-tidb/pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/coffee-tidb/pid")" || true
+          fi

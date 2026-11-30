@@ -37,7 +37,7 @@ npm run check:deploy
 
 `security:scan` 使用 `--error --strict`：有未處理警示、規則下載失敗或解析錯誤時回傳失敗。`check:deploy` 在掃描通過後執行測試，不會自行部署或修改資料庫。需先安裝 Semgrep，macOS 的 CA 檔案設定由掃描指令自動補上，不停用 TLS 驗證。
 
-完整登入/權限整合測試需獨立的本機 MySQL：macOS 可設定 `AUTH_TEST_MYSQL_SOCKET` 為測試用 `/private/tmp/coffee-auth-mysql-*/mysql.sock`；CI 可設定 `AUTH_TEST_MYSQL_PORT`，測試固定只連 127.0.0.1，不讀正式 DB 連線設定。沒有測試 DB 時會明確顯示一項 skip，不能宣稱跑過完整整合測試。
+完整登入/權限整合測試需獨立的本機測試 DB：MySQL 可設定 `AUTH_TEST_MYSQL_SOCKET` 為測試用 `/private/tmp/coffee-auth-mysql-*/mysql.sock`；TCP 測試設定 `AUTH_TEST_MYSQL_PORT`，固定只連 127.0.0.1，不讀正式 DB 連線設定。真實 TiDB 全套檢查使用 `npm run test:tidb`。沒有測試 DB 時會明確顯示 skip，不能宣稱跑過完整整合測試。
 
 本次加入了惡意 HTML、事件屬性、備註 URL 引號和 javascript: 文字的回歸測試；另執行現有登入、Session、使用者權限及 CRUD 測試。這些是自動測試，沒有以本輪檢查取代完整的瀏覽器或部署後驗收。
 
@@ -45,9 +45,9 @@ npm run check:deploy
 
 ## GitHub 與 Render
 
-`.github/workflows/security.yml` 推送至 GitHub 後，會在 PR、main/master 的 push 或手動觸發時執行 Semgrep，以及使用獨立 MySQL 8 的完整測試。規則有問題時檢查會失敗。每次推送後仍須確認對應提交的 GitHub Actions 結果。
+`.github/workflows/security.yml` 會在 PR、main/master 的 push 或手動觸發時執行 Semgrep，以及使用獨立 MySQL 8 與真實 TiDB v8.5.3 的完整測試。規則、SQL 相容性或呼叫覆蓋有問題時檢查會失敗。每次推送後仍須確認對應提交的 GitHub Actions 結果。
 
-Render 的 Auto Deploy 應選 **After CI Checks Pass**，才會等待上述檢查成功後部署。只加 workflow 或推送程式不會改變 Render 現有設定。若使用分支保護，將 Security and tests 的兩個 job 設為必要檢查。
+Render 的 Auto Deploy 應選 **After CI Checks Pass**，才會等待上述檢查成功後部署。只加 workflow 或推送程式不會改變 Render 現有設定。若使用分支保護，將 Security and tests 的 semgrep、tests、tidb 三個 job 設為必要檢查。
 
 掃描會排除 `.env*`、node_modules、測試 fixture、建置輸出、產生圖片、資料庫備份及 `.security/`。它會掃描目前未被忽略的程式，包括尚未提交的新檔；不只檢查已提交版本。測試 fixture 改由測試驗證，不能把應用程式移進排除目錄來躲避掃描。
 
@@ -82,3 +82,7 @@ TiDB v8.5.3 serverless 對原本的 `SELECT ... FOR SHARE` 回傳 `ER_NOT_SUPPOR
 Repository 依實際 SELECT VERSION() 偵測資料庫種類，按 pool 快取。MySQL 保留 READ ONLY 快照，TiDB 改用支援的 START TRANSACTION WITH CONSISTENT SNAPSHOT；兩者都只執行模組內固定、參數化且綁定 OAuth owner 的 SELECT。沒有開啟 tidb_enable_noop_functions，沒有重試成無交易讀取，沒有以任意 owner 或共用 token 繞過 OAuth。TiDB 的交易本身不強制 READ ONLY；需 DB 層級限制時，設定僅具 SELECT 權限的 MCP_DB_USER，而授權 metadata 仍由網站 pool 處理。
 
 修正後使用實際 repository 交易分支在 TiDB 成功啟動兩個快照，將資料 SELECT 替換為 EXPLAIN 的 5 個查驗全數通過；沒有取回真實使用者紀錄或寫入雲端。完整 OAuth + MCP 整合測試使用獨立本機 MySQL，模擬 TiDB 拒絕 READ ONLY 的限制，涵蓋三個工具、注水及跨帳號拒絕。另驗證 MySQL 保留 READ ONLY、版本偵測失敗可重試且釋放連線、交易失敗不降級讀取。`npm run check:deploy`：75 項通過、0 失敗、0 跳過；Semgrep 0 警示、0 解析錯誤，沒有新增例外。此修正不需 migration，正式 ChatGPT 資料查詢需部署後驗收。
+
+## 全 DB 存取 TiDB 稽核（2026-11-30）
+
+已擴充成真正 TiDB v8.5.3 與 MySQL 的完整測試，兩者各 78 項通過、0 失敗、0 跳過；27/27 REST API 與 88/88 應用 SQL 呼叫位置有實際執行記錄。正式 Cloud 的 102 種 DML／SELECT 只做 EXPLAIN，另驗證 5 種無資料交易控制，全部通過；28 種 DDL 僅在本機執行，沒有雲端資料寫入。另修正舊 migration 的多項 ALTER 相依、管理員並行停用的快照競態，並將 .NET migration 統一委派到已驗證 TLS 的 Node runner。Semgrep 為 0 警示、0 解析錯誤，沒有新增例外。CI 新增真實 TiDB job，未覆蓋的新 SQL 或 API 會失敗。完整範圍、已確認的 CHECK 與單機測試限制見 [TiDB 全面相容性檢查](tidb-compatibility.md)。
