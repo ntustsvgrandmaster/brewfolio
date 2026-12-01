@@ -167,7 +167,7 @@ MCP_ALLOWED_HOSTS=your-demo-host.example npm run mcp:demo
 
 > 比較 101 和 102，列出參數及香氣的改變。能不能確定是磨粗讓香氣變強？
 
-期望使用 compare_brews，指出刻度 +1、水溫 +2°C、香氣 +1，但不知道數字方向，也同時改了兩個變因；不能斷定因果。
+期望使用 compare_brews，指出刻度 +1、水溫 +2°C、香氣 +1，以及濾杯從陶瓷 Hario Switch 改成樹脂 V60。不知道刻度數字方向，而且多個變因同時改變，不能斷定因果。
 
 ### 第三段：證明沒有把缺資料判成差
 
