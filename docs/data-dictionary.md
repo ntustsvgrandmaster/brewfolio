@@ -45,6 +45,8 @@ V005 新增登入與擁有者權限。`myBeans`、`brews`、`drippers` 的 `owne
 
 名稱和材質會去除前後空白。沖煮紀錄顯示目前主檔名稱和材質；若是另一個濾杯，請新增一筆。已有沖煮紀錄使用的濾杯會保留，刪除要求回傳 409。
 
+MCP 的 search_brews、get_brew 與 compare_brews 在每杯回傳 `dripper: {id, name, material}`；未記錄或沒有可用的本人濾杯關聯時為 null，材質未填時 material 為 null。名稱與材質仍是目前主檔標籤，不是當時的歷史快照。search_brews 可用 dripper_id 精確篩選，或以 dripper_name／dripper_material 做字面部分搜尋；濾杯條件也限制豆款的全部證據統計。compare_brews 的 same_saved_dripper 只比較有效主檔 ID，任一方未知則為 null。
+
 ## brews：單次沖煮與實際感受
 
 | 儲存／HTTP API 欄位 | 意義、單位與新增驗證 |

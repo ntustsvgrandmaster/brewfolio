@@ -60,9 +60,13 @@ test('OAuth 驗證身份決定所有 MCP 個人資料範圍',{
   async function seed(session,label){
     const bean=(await api('/api/beans','POST',{beans_name:label+'_BEAN'},session)).data.id;
     await api('/api/beans','POST',{beans_name:label+'_UNUSED'},session);
-    const first=await api('/api/brews','POST',{brew:{H_I:'I',bean_id:bean,notes:label+'_NOTES',aroma:4},pours:[{pour_order:0,volume_ml:40,duration_s:10}]},session);
-    const second=await api('/api/brews','POST',{brew:{H_I:'I',bean_id:bean,source_brew_id:first.data.id,notes:label+'_SECOND',aroma:5},pours:[{pour_order:0,volume_ml:70,duration_s:20}]},session);
-    assert.equal(first.status,200);assert.equal(second.status,200);return {bean,first:first.data.id,second:second.data.id};
+    // Identical names/materials across users must not turn a name filter into global access.
+    const dripper=(await api('/api/drippers','POST',{name:'V60',material:'樹脂'},session)).data.id;
+    const ceramic=(await api('/api/drippers','POST',{name:'V60',material:'陶瓷'},session)).data.id;
+    const privateDripper=(await api('/api/drippers','POST',{name:label+'_PRIVATE_DRIPPER',material:label+'_PRIVATE_MATERIAL'},session)).data.id;
+    const first=await api('/api/brews','POST',{brew:{H_I:'I',bean_id:bean,dripper_id:dripper,notes:label+'_NOTES',aroma:4},pours:[{pour_order:0,volume_ml:40,duration_s:10}]},session);
+    const second=await api('/api/brews','POST',{brew:{H_I:'I',bean_id:bean,dripper_id:ceramic,source_brew_id:first.data.id,notes:label+'_SECOND',aroma:5},pours:[{pour_order:0,volume_ml:70,duration_s:20}]},session);
+    assert.equal(first.status,200);assert.equal(second.status,200);return {bean,dripper,ceramic,privateDripper,first:first.data.id,second:second.data.id};
   }
   const a=await seed(alice,'ALICE'),b=await seed(bob,'BOB'),ad=await seed(admin,'ADMIN');
   await pool.query("INSERT INTO brews(H_I,notes,owner_id) VALUES ('H','UNCLAIMED_PRIVATE',NULL)");
@@ -168,6 +172,41 @@ test('OAuth 驗證身份決定所有 MCP 個人資料範圍',{
     assert.ok(!JSON.stringify(broken).includes('BOB_BEAN'));
     await pool.query('UPDATE brews SET bean_id=?,source_brew_id=NULL WHERE id=?',[a.bean,a.first]);
     const {tools}=await aliceMcp.listTools();for(const tool of tools){assert.ok(!tool.inputSchema.properties.owner_id);assert.ok(!tool.inputSchema.properties.user_id);}
+  });
+  await t.test('濾杯資訊、名稱／材質／ID 篩選及統計只使用已授權帳號資料',async()=>{
+    const own=await call(aliceMcp,'get_brew',{brew_id:a.first});
+    assert.deepEqual(own.structuredContent.brew.dripper,{id:a.dripper,name:'V60',material:'樹脂'});
+    for(const filters of [{dripper_id:a.dripper},{dripper_name:'v60',dripper_material:'樹脂'}]){
+      const response=await call(aliceMcp,'search_brews',filters);assert.notEqual(response.isError,true,JSON.stringify(response));
+      const result=response.structuredContent;
+      assert.equal(result.total_matching_brews,1);assert.deepEqual(result.brews.map(row=>row.id),[a.first]);
+      assert.deepEqual(result.brews[0].dripper,own.structuredContent.brew.dripper);
+      assert.equal(result.beans.find(bean=>bean.id===a.bean).evidence.brew_count,1);
+      assert.equal(result.beans.find(bean=>bean.id===a.bean).evidence.aroma_average,4);
+    }
+    const refined=(await call(aliceMcp,'search_brews',{bean_id:a.bean,dripper_id:a.dripper,min_aroma:5})).structuredContent;
+    assert.equal(refined.total_matching_brews,0);assert.equal(refined.beans[0].evidence.brew_count,1);
+    assert.equal(refined.beans[0].evidence.aroma_average,4);assert.equal(refined.beans[0].evidence.matching_count,0);
+    const page=(await call(aliceMcp,'search_brews',{dripper_name:'V60',limit:1})).structuredContent;
+    assert.equal(page.total_matching_brews,2);assert.equal(page.has_more,true);
+    for(const filters of [{dripper_id:b.dripper},{dripper_id:a.dripper,dripper_material:'陶瓷'},{dripper_name:'V%_'},{dripper_material:"樹脂%' OR 1=1 --"}]){
+      assert.equal((await call(aliceMcp,'search_brews',filters)).structuredContent.total_matching_brews,0);
+    }
+    const comparison=(await call(aliceMcp,'compare_brews',{left_brew_id:a.first,right_brew_id:a.second})).structuredContent;
+    assert.equal(comparison.comparison.same_saved_dripper,false);assert.equal(comparison.right.dripper.material,'陶瓷');
+    await pool.query('UPDATE brews SET dripper_id=NULL WHERE id=?',[a.first]);
+    assert.equal((await call(aliceMcp,'get_brew',{brew_id:a.first})).structuredContent.brew.dripper,null);
+    assert.equal((await call(aliceMcp,'compare_brews',{left_brew_id:a.first,right_brew_id:a.second})).structuredContent.comparison.same_saved_dripper,null);
+    await pool.query('UPDATE brews SET dripper_id=? WHERE id=?',[b.privateDripper,a.first]);
+    const malformed=(await call(aliceMcp,'get_brew',{brew_id:a.first})).structuredContent.brew;
+    assert.equal(malformed.dripper,null);assert.ok(!JSON.stringify(malformed).includes('BOB_PRIVATE'));
+    for(const filters of [{dripper_id:b.privateDripper},{dripper_name:'BOB_PRIVATE_DRIPPER'},{dripper_material:'BOB_PRIVATE_MATERIAL'}]){
+      assert.equal((await call(aliceMcp,'search_brews',filters)).structuredContent.total_matching_brews,0);
+    }
+    await pool.query('UPDATE brews SET dripper_id=? WHERE id=?',[a.dripper,a.first]);
+    assert.equal((await api(`/api/drippers/${a.dripper}`,'PUT',{name:'V60',material:null},alice)).status,200);
+    assert.deepEqual((await call(aliceMcp,'get_brew',{brew_id:a.first})).structuredContent.brew.dripper,{id:a.dripper,name:'V60',material:null});
+    assert.equal((await api(`/api/drippers/${a.dripper}`,'PUT',{name:'V60',material:'樹脂'},alice)).status,200);
   });
   await t.test('拒絕錯誤 audience、scope、過期、共用 token 與跨 client 交換',async()=>{
     for(const value of [undefined,'test-only-shared-token',randomBytes(32).toString('hex')]) assert.equal(await status(value),401);

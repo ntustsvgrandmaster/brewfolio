@@ -7,6 +7,7 @@ const interpretation = {
   grind_setting: 'Raw personal setting; zero is valid. Device, calibration and coarse/fine direction are unknown. Do not infer particle size or numeric adjustment direction.',
   ice_weight_g: 'Ice weight in grams, separate from poured water_volume_ml. Their sum is not measured drink output.',
   dates: 'Database-local DATETIME, without an established timezone. Do not silently convert to UTC.',
+  dripper: 'Saved dripper master ID, name and material. null means unrecorded or unavailable, not proof that no dripper was used. Master labels can change; do not infer material or extraction behavior from a name.',
 };
 class CoffeeError extends Error {
   constructor(code, message) { super(message); this.code = code; }
@@ -24,6 +25,8 @@ function mapBrew(row, detail = false) {
       : { id: null, name: row.beans_name ?? null, process: row.process ?? null,
         roast_level: row.roast_level ?? null, is_finished: null, info_source: 'legacy_snapshot_only', eligible_as_current_bean: false },
     source_brew_id: row.source_brew_id ?? null,
+    dripper: row.saved_dripper_id != null ? { id: row.saved_dripper_id, name: row.dripper_name,
+      material: row.dripper_material ?? null } : null,
     drink_type: row.H_I,
     parameters: {
       coffee_weight_g: numberOrNull(row.bean_weight), grind_setting: numberOrNull(row.grind),
@@ -71,7 +74,7 @@ function createCoffeeService(repository) {
         next_offset: filters.offset + result.rows.length < result.total && filters.offset + result.rows.length <= 10000
           ? filters.offset + result.rows.length : null,
         beans_truncated: result.beansTruncated,
-        bean_summary_scope: 'Bean identity/availability, drink_type and dates apply to all evidence counts. min_aroma, starred and notes_query apply only to matching_count and returned brews. Includes beans with zero records. Up to 100 beans ordered by ID; narrow bean filters if truncated. Unlinked historical brews are never merged into master summaries.',
+        bean_summary_scope: 'Bean identity/availability, dripper ID/name/material, drink_type and dates apply to all evidence counts. min_aroma, starred and notes_query apply only to matching_count and returned brews. Includes beans with zero records in that scope. Up to 100 beans ordered by ID; narrow bean filters if truncated. Unlinked historical brews are never merged into master summaries.',
         beans: result.beans.map(mapSummary),
         brews: result.rows.map(row => mapBrew(row)),
       };
@@ -94,6 +97,7 @@ function createCoffeeService(repository) {
         comparison: {
           delta_definition: 'right minus left; null if either value is missing. changed=null means unknown, not equal.',
           same_linked_bean: left.bean.id !== null && right.bean.id !== null ? left.bean.id === right.bean.id : null,
+          same_saved_dripper: left.dripper !== null && right.dripper !== null ? left.dripper.id === right.dripper.id : null,
           right_derived_from_left: right.source_brew_id === left.id,
           same_grinder_or_calibration: 'unknown',
           parameters, sensory, pours,

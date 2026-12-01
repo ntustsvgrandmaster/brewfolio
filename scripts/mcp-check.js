@@ -41,7 +41,7 @@ async function main() {
     if (!first) { console.log('沒有符合條件的冰飲紀錄；MCP 連線正常。'); return; }
     const detail = await call('get_brew', { brew_id: first.id });
     console.log(`\nget_brew #${first.id}：${detail.brew.bean.name}`);
-    console.log(JSON.stringify({ parameters: detail.brew.parameters, sensory: detail.brew.sensory, starred: detail.brew.starred, notes: detail.brew.notes, pours: detail.brew.pours }, null, 2));
+    console.log(JSON.stringify({ dripper: detail.brew.dripper, parameters: detail.brew.parameters, sensory: detail.brew.sensory, starred: detail.brew.starred, notes: detail.brew.notes, pours: detail.brew.pours }, null, 2));
     // The stable demo fixtures deliberately contain a source/child pair.
     const child = search.brews.find(brew => brew.source_brew_id && search.brews.some(source => source.id === brew.source_brew_id));
     const second = search.brews.find(brew => brew.id !== first.id);
@@ -50,6 +50,7 @@ async function main() {
       const right = child ? child.id : second.id;
       const comparison = await call('compare_brews', { left_brew_id: left, right_brew_id: right });
       console.log(`\ncompare_brews #${left} → #${right}：`);
+      console.log(JSON.stringify({left_dripper:comparison.left.dripper,right_dripper:comparison.right.dripper,same_saved_dripper:comparison.comparison.same_saved_dripper}));
       console.table(comparison.comparison.parameters);
       console.log(comparison.comparison.caveat);
     }

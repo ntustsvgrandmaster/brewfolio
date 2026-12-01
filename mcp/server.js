@@ -8,7 +8,7 @@ const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint
 
 function createMcpServer(repository, { logger = console.error } = {}) {
   const service = createCoffeeService(repository);
-  const server = new McpServer({ name: 'brewfolio', version: '0.1.0' }, { instructions });
+  const server = new McpServer({ name: 'brewfolio', version: '0.2.0' }, { instructions });
   const run = callback => async args => {
     try {
       const result = await callback(args);
@@ -26,17 +26,17 @@ function createMcpServer(repository, { logger = console.error } = {}) {
   };
   server.registerTool('search_brews', {
     title: '搜尋沖煮與豆款證據',
-    description: 'Search personal brew history and bean master summaries, including beans with no records. For currently available beans set available_only=true. Filter hot/iced, master bean name/ID, dates, aroma, starred or literal notes text. Paginated brews include note previews; use get_brew for full recipe and notes. Summaries include rated/missing counts before aroma/star/notes refinements. No web search, taste ranking or arbitrary SQL.',
+    description: 'Search personal brew history and bean master summaries, including beans with no records. For currently available beans set available_only=true. Filter by saved dripper ID, literal partial dripper name/material, hot/iced, master bean name/ID, dates, aroma, starred or literal notes text. All filters combine with AND. Brews include nullable dripper {id,name,material} and note previews; use get_brew for full recipe and notes. Dripper filters also scope all bean evidence counts, before aroma/star/notes refinements. No web search, taste ranking or arbitrary SQL.',
     inputSchema: searchSchema, annotations,
   }, run(args => service.search(args)));
   server.registerTool('get_brew', {
     title: '讀取完整沖煮紀錄',
-    description: 'Get one actual brew by ID, with master bean info (legacy snapshot only if unlinked), unit-labelled parameters, ice_weight_g, raw grind setting, sensory observations, starred, original notes and ordered pours. Missing record returns an error. Use as evidence for a reproducible recipe; do not invent missing values.',
+    description: 'Get one actual brew by ID, with master bean info (legacy snapshot only if unlinked), nullable saved dripper {id,name,material}, unit-labelled parameters, ice_weight_g, raw grind setting, sensory observations, starred, original notes and ordered pours. Missing record returns an error. A null dripper is unknown, not proof that no dripper was used. Use as evidence for a reproducible recipe; do not invent missing values.',
     inputSchema: z.object({ brew_id: id }).strict(), annotations,
   }, run(({ brew_id }) => service.get(brew_id)));
   server.registerTool('compare_brews', {
     title: '比較兩杯沖煮',
-    description: 'Compare two actual brews by ID. Returns complete records plus programmatically computed parameter, sensory and pour differences (right minus left), source relation and missing-data caveats. Does not infer grinder direction, device equivalence, preference from unstarred, or causal effects.',
+    description: 'Compare two actual brews by ID. Returns complete records including nullable dripper {id,name,material}, same_saved_dripper (null if either is unknown), programmatically computed parameter, sensory and pour differences (right minus left), source relation and missing-data caveats. Search by dripper with search_brews first, then compare the returned brew IDs. Does not infer grinder direction, device equivalence, preference from unstarred, or causal effects.',
     inputSchema: z.object({ left_brew_id: id, right_brew_id: id }).strict(), annotations,
   }, run(({ left_brew_id, right_brew_id }) => service.compare(left_brew_id, right_brew_id)));
   return server;

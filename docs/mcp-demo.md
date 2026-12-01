@@ -93,18 +93,28 @@ npx @modelcontextprotocol/inspector@latest
 
 | 工具 | 輸入 | 回傳 |
 | --- | --- | --- |
-| search_brews | 豆款 ID／名稱、冰熱、是否只看可用豆、星標、最低香氣、備註文字、日期、分頁 | 主檔豆款與證據統計、符合條件的沖煮摘要、分頁資訊、解讀規則 |
-| get_brew | brew_id | 一杯實際配方、感官分數、星標、完整原文備註、分段注水與來源 ID |
-| compare_brews | left_brew_id、right_brew_id | 兩筆完整紀錄、參數與分數及分段差異、沿用關係與解讀限制 |
+| search_brews | 豆款 ID／名稱、濾杯 ID／名稱／材質、冰熱、是否只看可用豆、星標、最低香氣、備註文字、日期、分頁 | 主檔豆款與證據統計、含濾杯的沖煮摘要、分頁資訊、解讀規則 |
+| get_brew | brew_id | 一杯實際配方、濾杯 ID／名稱／材質、感官分數、星標、完整原文備註、分段注水與來源 ID |
+| compare_brews | left_brew_id、right_brew_id | 兩筆完整紀錄含雙方濾杯、是否同一已存濾杯、參數與分數及分段差異、沿用關係與解讀限制 |
 
 搜尋的補充約定：
 
 - `available_only` 預設 **false**，以便查詢已用完豆款的歷史。問「目前有的豆子」時必須傳 true。
 - `bean_name` 搜尋主檔名稱，不以同名快照猜測關聯。名稱可能匹配多款，精確選擇請用 bean_id。
+- `dripper_id` 是精確的本人濾杯 ID；`dripper_name`（最多 100 字）與 `dripper_material`（最多 50 字）是字面部分比對，會去除前後空白。所有條件以 AND 組合；同名不同材質可用材質縮小範圍。比較時先搜尋取得 brew ID，再呼叫 compare_brews。
+- 三個工具的每杯資料都回傳 `dripper: {id, name, material}` 或 null。material 可以是 null；dripper 為 null 表示未記錄或主檔不可用，不能推論為未用濾杯，也不按名稱猜測材質。`comparison.same_saved_dripper` 在雙方 ID 都存在時才回 true／false，否則是 null。
 - `notes_query` 是文字包含搜尋，不是向量、語意或網路搜尋。MySQL 的大小寫／字元比對依既有 collation；demo 使用一般字串比對。
 - 每頁最多 50 筆沖煮，預設 10 筆；offset 上限 10000。讀取 has_more、next_offset，不能把一頁當成完整歷史；到分頁上限需用豆款或日期縮小範圍。
 - 豆款摘要最多 100 款，超過時 beans_truncated 為 true，需縮小豆款條件。沒有沖煮紀錄的豆款也會出現在摘要中。
-- 摘要中的 brew_count、aroma_rated_count、aroma_average、aroma_at_least_4_count 與 starred_count 套用豆款／可用狀態、冰熱與日期條件；只有 matching_count 再套用最低香氣、星標與備註條件。每次結果的 bean_summary_scope 都會說明這個差異；香氣平均最多保留四位小數，demo 與 MySQL 一致。
+- 摘要中的 brew_count、aroma_rated_count、aroma_average、aroma_at_least_4_count 與 starred_count 套用豆款／可用狀態、濾杯、冰熱與日期條件；只有 matching_count 再套用最低香氣、星標與備註條件。未在此濾杯範圍使用過的本人豆款仍可顯示零筆。每次結果的 bean_summary_scope 都會說明這個差異；香氣平均最多保留四位小數，demo 與 MySQL 一致。
+
+濾杯搜尋示例（demo）：
+
+```json
+{"dripper_name":"V60","dripper_material":"樹脂","drink_type":"I","available_only":true}
+```
+
+預期回傳 102、301，包含各自的濾杯資訊；302 使用玻璃 V60，不應出現在這個範圍。
 - `aroma_at_least_4_count` 只是固定強度區間的筆數，不是「好喝」或自動設定的推薦門檻。
 - 搜尋備註最多預覽 2000 字；notes_truncated 為 true 時，使用 get_brew 讀完整原文。
 - 日期採既有資料庫日曆日期，date_from／date_to 均含當日。現有歷史 DATETIME 未校正時區，不偷偷當成 UTC。

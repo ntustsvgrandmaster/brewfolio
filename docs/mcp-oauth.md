@@ -29,6 +29,7 @@
 - 豆款主檔與摘要：限制 `myBeans.owner_id`，join brews 時要求擁有者相同，含沒有紀錄的豆款、平均與星標計數。
 - 單筆與來源：紀錄 ID 與 owner_id 同時符合才回傳；不把他人的豆款或來源紀錄資訊帶入。即使 DB 有不正確的跨擁有者關聯，也不透過 join 洩漏主檔名稱或來源 ID。
 - 注水：不只依 brew_id 查詢，而是 join 回 brews 再檢查 owner_id。
+- 濾杯：回傳主檔與搜尋 ID／名稱／材質時都要求 drippers.owner_id 與 brews.owner_id 一致；錯誤的跨帳號關聯只回 null，不能透過篩選或摘要洩漏他人的濾杯。濾杯條件套用至紀錄總數、分頁與全部豆款證據統計。
 - 比較兩杯：兩次讀取均使用同一個已驗證身份；任一筆不屬於該帳號即回 NOT_FOUND，不回傳半份比較。不存在與不屬於本人使用相同錯誤。
 - DATETIME 仍使用資料庫原始日曆文字，沒有偷偷轉換成 UTC 或推論研磨方向等資料意義。
 
@@ -65,7 +66,7 @@
 - 錯 resource、scope、PKCE、redirect_uri、client、共用 token、過期與取消授權均遭拒絕。
 - Refresh 輪替/重放、撤銷、登出、改密碼、停用及重新啟用不會保留舊權限。
 
-完整測試已分別在 MySQL 與真實 TiDB v8.5.3 執行，各 78 項通過、0 失敗、0 跳過；Semgrep 0 警示、0 解析錯誤。所有 API 與 SQL 呼叫覆蓋、CLI、正式站唯讀計畫查驗及限制見 [TiDB 全面檢查](tidb-compatibility.md)。另以 `npm run mcp:check` 確認虛構資料的 stdio 示範正常。
+完整測試已分別在 MySQL 與真實 TiDB v8.5.3 執行，各 81 項通過、0 失敗、0 跳過（含濾杯資訊與搜尋）；Semgrep 0 警示、0 解析錯誤。所有 API 與 SQL 呼叫覆蓋、CLI、正式站唯讀計畫查驗及限制見 [TiDB 全面檢查](tidb-compatibility.md)。另以 `npm run mcp:check` 確認虛構資料的 stdio 示範正常。
 
 自動測試使用可丟棄的本機 DB，不接觸正式 TiDB 或使用者的真實帳密。本機瀏覽器已核對從登入返回授權頁、授權對象與唯讀說明，以及 Tab / Shift–Tab 焦點。窄螢幕與完整無障礙驗收尚未執行。
 

@@ -22,15 +22,18 @@ async function databaseKind(pool, conn) {
 function createDemoRepository() {
   const attach = brew => {
     const bean = fixtures.beans.find(bean => bean.id === brew.bean_id);
+    const dripper = fixtures.drippers.find(dripper => dripper.id === brew.dripper_id);
     return { ...brew, master_id: bean?.id ?? null, master_name: bean?.beans_name ?? null,
       master_process: bean?.process ?? null, master_roast: bean?.roast_level ?? null,
-      master_finished: bean?.is_finished ?? null };
+      master_finished: bean?.is_finished ?? null,
+      saved_dripper_id: dripper?.id ?? null, dripper_name: dripper?.name ?? null, dripper_material: dripper?.material ?? null };
   };
   return {
     mode: 'demo',
     async search(filters) {
       const beans = fixtures.beans.filter(bean => beanMatches(bean, filters));
-      const scope = fixtures.brews.filter(brew => beanMatches(fixtures.beans.find(bean => bean.id === brew.bean_id), filters) && baseMatches(brew, filters));
+      const scope = fixtures.brews.filter(brew => beanMatches(fixtures.beans.find(bean => bean.id === brew.bean_id), filters)
+        && baseMatches(brew, filters, fixtures.drippers.find(dripper => dripper.id === brew.dripper_id)));
       const matches = scope.filter(brew => refinementMatches(brew, filters));
       const summaries = beans.map(bean => {
         const rows = scope.filter(brew => brew.bean_id === bean.id);
@@ -63,8 +66,11 @@ function createMysqlRepository(env = process.env, injectedPool, identity) {
   });
   const select = `b.*, mb.id AS master_id, mb.beans_name AS master_name,
     mb.process AS master_process, mb.roast_level AS master_roast, mb.is_finished AS master_finished,
+    d.id AS saved_dripper_id, d.name AS dripper_name, d.material AS dripper_material,
     CASE WHEN source.owner_id = b.owner_id THEN b.source_brew_id ELSE NULL END AS source_brew_id`;
+  const dripperJoin = 'LEFT JOIN drippers d ON d.id = b.dripper_id AND d.owner_id = b.owner_id';
   const from = `FROM brews b LEFT JOIN myBeans mb ON mb.id = b.bean_id AND mb.owner_id = b.owner_id
+    ${dripperJoin}
     LEFT JOIN brews source ON source.id = b.source_brew_id AND source.owner_id = b.owner_id`;
   // Each operation uses a consistent snapshot and fixed SELECTs only. MySQL also enforces
   // READ ONLY; TiDB rejects that clause (or treats it as a no-op). Do not enable no-op mode.
@@ -102,10 +108,13 @@ function createMysqlRepository(env = process.env, injectedPool, identity) {
           COALESCE(SUM(b.aroma >= 4), 0) AS aroma_at_least_4_count,
           COALESCE(SUM(b.starred = 1), 0) AS starred_count,
           SUM(CASE WHEN ${matching} THEN 1 ELSE 0 END) AS matching_count
-          FROM myBeans mb LEFT JOIN brews b ON b.bean_id = mb.id AND b.owner_id = mb.owner_id ${f.base.length ? `AND ${f.base.join(' AND ')}` : ''}
+          FROM myBeans mb LEFT JOIN (
+            SELECT b.id, b.bean_id, b.owner_id, b.aroma, b.starred, b.notes FROM brews b ${dripperJoin}
+            WHERE b.owner_id = ? ${f.base.length ? `AND ${f.base.join(' AND ')}` : ''}
+          ) b ON b.bean_id = mb.id AND b.owner_id = mb.owner_id
           WHERE mb.owner_id = ? ${f.bean.length ? `AND ${f.bean.join(' AND ')}` : ''}
           GROUP BY mb.id, mb.beans_name, mb.process, mb.roast_level, mb.is_finished
-          ORDER BY mb.id LIMIT 101`, [...f.matchParams, ...f.baseParams, ownerId, ...f.beanParams]);
+          ORDER BY mb.id LIMIT 101`, [...f.matchParams, ownerId, ...f.baseParams, ownerId, ...f.beanParams]);
         return { total: Number(count.total), rows, beans: summaries.slice(0, 100), beansTruncated: summaries.length > 100 };
       });
     },

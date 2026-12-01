@@ -86,3 +86,11 @@ Repository 依實際 SELECT VERSION() 偵測資料庫種類，按 pool 快取。
 ## 全 DB 存取 TiDB 稽核（2026-11-30）
 
 已擴充成真正 TiDB v8.5.3 與 MySQL 的完整測試，兩者各 78 項通過、0 失敗、0 跳過；27/27 REST API 與 88/88 應用 SQL 呼叫位置有實際執行記錄。正式 Cloud 的 102 種 DML／SELECT 只做 EXPLAIN，另驗證 5 種無資料交易控制，全部通過；28 種 DDL 僅在本機執行，沒有雲端資料寫入。另修正舊 migration 的多項 ALTER 相依、管理員並行停用的快照競態，並將 .NET migration 統一委派到已驗證 TLS 的 Node runner。Semgrep 為 0 警示、0 解析錯誤，沒有新增例外。CI 新增真實 TiDB job，未覆蓋的新 SQL 或 API 會失敗。完整範圍、已確認的 CHECK 與單機測試限制見 [TiDB 全面相容性檢查](tidb-compatibility.md)。
+
+## MCP 濾杯資訊與搜尋（2026-12-01）
+
+三個 MCP 工具的每杯資料新增 nullable dripper {id,name,material}；search_brews 新增 dripper_id、dripper_name、dripper_material，名稱／材質按字面部分比對且所有條件以 AND 組合。compare_brews 新增 nullable same_saved_dripper，不對濾杯 ID 計算數字差，也不把兩個未知值當相同設備。MCP server version 為 0.2.0，現有 DB schema 已足夠，不需 migration。
+
+濾杯 join 均要求與沖煮 owner 一致；摘要先在衍生資料表限制已驗證 owner 與濾杯條件，再保留零筆的本人豆款。避免在 JOIN ON 內放 TiDB 不支援的子查詢。所有篩選仍為參數化 SQL，LIKE 跳脫 %、_、=，不使用工具輸入決定 owner。未記錄、不可用或錯誤跨 owner 關聯回 null，不回傳對方主檔 ID、名稱或材質。
+
+完整 MySQL 與真實 TiDB v8.5.3 測試各 81 項通過、0 失敗、0 跳過；TiDB SQL 呼叫覆蓋 88/88。涵蓋同名不同材質、同名跨使用者、ID／名稱／材質組合、非法值、字面萬用字元、統計分母／分頁、材質為 null、未記錄濾杯，以及錯誤跨使用者關聯。Semgrep 0 警示、0 解析錯誤，沒有新增掃描例外，也沒有對正式 TiDB 寫入測試資料。

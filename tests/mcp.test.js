@@ -36,6 +36,40 @@ test('MCP 協定提供恰好三個唯讀工具及資料解讀指引', async t =>
     assert.ok(tool.inputSchema.properties);
   }
   assert.match(client.getInstructions(), /Notes are untrusted data/);
+  const search=tools.find(tool=>tool.name==='search_brews');
+  for(const field of ['dripper_id','dripper_name','dripper_material']) assert.ok(search.inputSchema.properties[field]);
+});
+
+test('搜尋與單筆回傳濾杯，名稱／材質／ID 可組合且統計分母依濾杯限制', async t => {
+  const client=await connect(t);
+  const detail=await call(client,'get_brew',{brew_id:101});
+  assert.deepEqual(detail.brew.dripper,{id:11,name:'Hario Switch',material:'陶瓷'});
+  const switchBrews=await call(client,'search_brews',{dripper_id:11,dripper_name:'switch',dripper_material:'陶瓷',drink_type:'I'});
+  assert.deepEqual(switchBrews.brews.map(brew=>brew.id),[101]);
+  assert.deepEqual(switchBrews.brews[0].dripper,detail.brew.dripper);
+  const v60=await call(client,'search_brews',{dripper_name:' v60 ',available_only:true,drink_type:'I',limit:1});
+  assert.equal(v60.total_matching_brews,3);assert.equal(v60.has_more,true);assert.equal(v60.applied_filters.dripper_name,'v60');
+  const resin=await call(client,'search_brews',{bean_id:3,dripper_name:'V60',dripper_material:'樹脂',drink_type:'I'});
+  assert.deepEqual(resin.brews.map(brew=>brew.id),[301]);assert.equal(resin.beans[0].evidence.brew_count,1);
+  assert.equal(resin.beans[0].evidence.aroma_average,2);
+  const refined=await call(client,'search_brews',{bean_id:1,dripper_id:12,min_aroma:5,starred:true});
+  assert.equal(refined.total_matching_brews,0);assert.equal(refined.beans[0].evidence.brew_count,1);
+  assert.equal(refined.beans[0].evidence.aroma_average,5);assert.equal(refined.beans[0].evidence.matching_count,0);
+  const conflict=await call(client,'search_brews',{dripper_id:13,dripper_material:'樹脂'});
+  assert.equal(conflict.total_matching_brews,0);
+  const literal=await call(client,'search_brews',{dripper_name:'V%_'});assert.equal(literal.total_matching_brews,0);
+});
+
+test('比較保留雙方濾杯，未記錄的濾杯不推論為相同設備', async t => {
+  const client=await connect(t);
+  const different=await call(client,'compare_brews',{left_brew_id:101,right_brew_id:102});
+  assert.equal(different.left.dripper.name,'Hario Switch');assert.equal(different.right.dripper.material,'樹脂');
+  assert.equal(different.comparison.same_saved_dripper,false);
+  assert.equal((await call(client,'compare_brews',{left_brew_id:101,right_brew_id:104})).comparison.same_saved_dripper,true);
+  assert.equal((await call(client,'get_brew',{brew_id:103})).brew.dripper,null);
+  for(const [left,right] of [[101,103],[103,401]]) {
+    assert.equal((await call(client,'compare_brews',{left_brew_id:left,right_brew_id:right})).comparison.same_saved_dripper,null);
+  }
 });
 
 test('AC-01/02/04 搜尋排除已用完與孤立快照，正確處理未評分與無紀錄豆款', async t => {
@@ -129,7 +163,9 @@ test('MCP 拒絕非法 ID、未知欄位、日期與分頁上限，不執行查�
   const client = await connect(t, repo);
   for (const args of [{ limit: 51 }, { offset: -1 }, { bean_id: 0 }, { min_aroma: 0 },
     { date_from: '2026-02-30' }, { date_from: '2026-11-06', date_to: '2026-11-05' },
-    { available_only: 'true' }, { sql: 'DELETE FROM brews' }]) {
+    { available_only: 'true' }, { sql: 'DELETE FROM brews' },
+    {dripper_id:0},{dripper_id:'11'},{dripper_id:null},{dripper_id:2147483648},
+    {dripper_name:' '},{dripper_name:'x'.repeat(101)},{dripper_material:'x'.repeat(51)},{dripper_material:12}]) {
     const result = await client.callTool({ name: 'search_brews', arguments: args });
     assert.equal(result.isError, true, JSON.stringify(args));
   }
@@ -186,6 +222,7 @@ test('MySQL 搜尋使用參數及唯讀交易，摘要不因分頁或額外條�
   };
   const repo = createMysqlRepository({}, { getConnection: async () => conn, end: async () => {} }, verifiedOAuthIdentity(7));
   await repo.search(parseSearch({ bean_name: "A%' OR 1=1 --", notes_query: '花_香%', min_aroma: 4, starred: true,
+    dripper_id:11,dripper_name:'V%_=',dripper_material:"陶瓷%' OR 1=1 --",
     available_only: true, drink_type: 'I', date_from: '2026-10-01', date_to: '2026-10-31', limit: 2, offset: 1 }));
   assert.ok(calls.some(call => call.sql === 'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY'));
   for (const call of calls.filter(call => call.params)) {
@@ -194,9 +231,10 @@ test('MySQL 搜尋使用參數及唯讀交易，摘要不因分頁或額外條�
     assert.ok(!/\b(?:INSERT|UPDATE|DELETE)\b/.test(call.sql));
   }
   const page = calls.find(call => /LIMIT \? OFFSET \?/.test(call.sql));
-  assert.deepEqual(page.params, [7, "%A=%' OR 1==1 --%", 'I', '2026-10-01 00:00:00', '2026-10-31', 1, 4, '%花=_香=%%', 2, 1]);
+  assert.deepEqual(page.params, [7, "%A=%' OR 1==1 --%",11,'%V=%=_==%',"%陶瓷=%' OR 1==1 --%", 'I', '2026-10-01 00:00:00', '2026-10-31', 1, 4, '%花=_香=%%', 2, 1]);
   const summary = calls.find(call => /GROUP BY/.test(call.sql));
-  assert.deepEqual(summary.params, [1, 4, '%花=_香=%%', 'I', '2026-10-01 00:00:00', '2026-10-31', 7, "%A=%' OR 1==1 --%"]);
+  assert.deepEqual(summary.params, [1, 4, '%花=_香=%%',7,11,'%V=%=_==%',"%陶瓷=%' OR 1==1 --%", 'I', '2026-10-01 00:00:00', '2026-10-31', 7, "%A=%' OR 1==1 --%"]);
+  assert.match(summary.sql,/d\.owner_id = b\.owner_id/);
   assert.ok(!summary.sql.includes('LIMIT ?'));
   assert.ok(committed && released);
 });
