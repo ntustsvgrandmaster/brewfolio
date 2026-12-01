@@ -35,7 +35,7 @@ TiDB 的普通 repeatable-read SELECT 可在等待鎖後仍看到較舊快照。
 
 ## 後續自動檢查
 
-GitHub 的 Security and tests 現在包含 semgrep、MySQL tests、真實 TiDB 三個 job。TiDB job 使用官方 TiUP 的簽章驗證下載 v8.5.3，在臨時目錄啟動只綁定 127.0.0.1 的測試伺服器，執行整套測試與 SQL 呼叫覆蓋檢查。舊 .NET 入口也在兩種 DB 的 CI 中測試。請把三個 job 都列為部署必要檢查。
+GitHub 的 Security and tests 現在包含 dependencies（npm audit）、semgrep、MySQL tests、真實 TiDB 四個 job。TiDB job 使用官方 TiUP 的簽章驗證下載 v8.5.3，在臨時目錄啟動只綁定 127.0.0.1 的測試伺服器，執行整套測試與 SQL 呼叫覆蓋檢查。舊 .NET 入口也在兩種 DB 的 CI 中測試。請把四個 job 都列為部署必要檢查。
 
 本機已啟動獨立 TiDB 後，可執行：
 

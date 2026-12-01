@@ -1,8 +1,9 @@
 const mysql = require('mysql2/promise');
 const { databaseConfig } = require('../db-config');
 const { ownerForIdentity } = require('../../mcp/identity');
-const fixtures = require('./demo-data');
+const demoFixtures = require('./demo-data');
 const { sqlFilters, beanMatches, baseMatches, refinementMatches } = require('./search');
+const { planSearch } = require('./search-aliases');
 
 // A pool connects to one server kind. Detect it from the server, never a tool argument.
 const databaseKinds = new WeakMap();
@@ -19,7 +20,7 @@ async function databaseKind(pool, conn) {
   catch (error) { if (databaseKinds.get(pool) === pending) databaseKinds.delete(pool); throw error; }
 }
 
-function createDemoRepository() {
+function createDemoRepository(fixtures = demoFixtures) {
   const attach = brew => {
     const bean = fixtures.beans.find(bean => bean.id === brew.bean_id);
     const dripper = fixtures.drippers.find(dripper => dripper.id === brew.dripper_id);
@@ -31,10 +32,12 @@ function createDemoRepository() {
   return {
     mode: 'demo',
     async search(filters) {
-      const beans = fixtures.beans.filter(bean => beanMatches(bean, filters));
-      const scope = fixtures.brews.filter(brew => beanMatches(fixtures.beans.find(bean => bean.id === brew.bean_id), filters)
-        && baseMatches(brew, filters, fixtures.drippers.find(dripper => dripper.id === brew.dripper_id)));
-      const matches = scope.filter(brew => refinementMatches(brew, filters));
+      const plan = planSearch(filters);
+      if (!plan.ready) throw new Error('Search requires clarification');
+      const beans = fixtures.beans.filter(bean => beanMatches(bean, filters, plan));
+      const scope = fixtures.brews.filter(brew => beanMatches(fixtures.beans.find(bean => bean.id === brew.bean_id), filters, plan)
+        && baseMatches(brew, filters, fixtures.drippers.find(dripper => dripper.id === brew.dripper_id), plan));
+      const matches = scope.filter(brew => refinementMatches(brew, filters, plan));
       const summaries = beans.map(bean => {
         const rows = scope.filter(brew => brew.bean_id === bean.id);
         const rated = rows.filter(brew => brew.aroma !== null);
@@ -42,7 +45,7 @@ function createDemoRepository() {
           aroma_average: rated.length ? rated.reduce((sum, brew) => sum + brew.aroma, 0) / rated.length : null,
           aroma_at_least_4_count: rated.filter(brew => brew.aroma >= 4).length,
           starred_count: rows.filter(brew => brew.starred === 1).length,
-          matching_count: rows.filter(brew => refinementMatches(brew, filters)).length };
+          matching_count: rows.filter(brew => refinementMatches(brew, filters, plan)).length };
       });
       matches.sort((a, b) => (b.brewed_at || '').localeCompare(a.brewed_at || '') || b.id - a.id);
       return { total: matches.length, rows: matches.slice(filters.offset, filters.offset + filters.limit).map(attach), beans: summaries.slice(0, 100), beansTruncated: summaries.length > 100 };

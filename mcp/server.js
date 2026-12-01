@@ -8,7 +8,7 @@ const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint
 
 function createMcpServer(repository, { logger = console.error } = {}) {
   const service = createCoffeeService(repository);
-  const server = new McpServer({ name: 'brewfolio', version: '0.2.0' }, { instructions });
+  const server = new McpServer({ name: 'brewfolio', version: '0.3.0' }, { instructions });
   const run = callback => async args => {
     try {
       const result = await callback(args);
@@ -26,7 +26,7 @@ function createMcpServer(repository, { logger = console.error } = {}) {
   };
   server.registerTool('search_brews', {
     title: '搜尋沖煮與豆款證據',
-    description: 'Search personal brew history and bean master summaries, including beans with no records. For currently available beans set available_only=true. Filter by saved dripper ID, literal partial dripper name/material, hot/iced, master bean name/ID, dates, aroma, starred or literal notes text. All filters combine with AND. Brews include nullable dripper {id,name,material} and note previews; use get_brew for full recipe and notes. Dripper filters also scope all bean evidence counts, before aroma/star/notes refinements. No web search, taste ranking or arbitrary SQL.',
+    description: 'Search only the current OAuth user. Known whole coffee terms in bean_name, process, roast_level, dripper_name/material expand to lexical aliases; qualified/unknown phrases stay literal. No free-text parsing. alias_mode=literal disables expansion. Inspect applied_expansions, unknown_terms and ambiguous_terms. needs_clarification means no query ran and total_matching_brews=null: ask the user, never treat it as zero results. Notes stay literal unless notes_category is explicitly set; drink_form is notes evidence only, never an exhaustive milk/black classification. 冰奶咖 with notes_category=drink_form adds drink_type=I AND milk-related notes words, not cold brew. Do not infer preference from notes matches or negations. All fields combine with AND, aliases within a field with OR; rows count once. Process/roast/dripper/temperature/date filters scope all bean evidence; notes/aroma/star affect matching_count only. Includes beans with no brews. Use get_brew for complete recipe and notes. No arbitrary owner ID, SQL, web search or taste ranking.',
     inputSchema: searchSchema, annotations,
   }, run(args => service.search(args)));
   server.registerTool('get_brew', {

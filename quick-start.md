@@ -54,7 +54,9 @@ TiDB Cloud 主機未開啟 TLS 時會拒絕連線，不需要 private key。
 
 ## 部署設定
 
-部署前執行 `npm run check:deploy`，會先跑 Semgrep，再跑測試。有警示或解析錯誤時停止。
+部署前執行 `npm run check:deploy`，依序跑 npm audit 相依性漏洞檢查、Semgrep、測試。
+任何嚴重程度的相依性漏洞、掃描警示、資料下載失敗或解析錯誤都會停止。
+單獨檢查相依性可執行 `npm run security:deps`；報告位於被 Git 忽略的 `.security/npm-audit.json`。
 GitHub 自動檢查流程已放在 `.github/workflows/security.yml`，推送後生效；
 Render 的 Auto Deploy 設為 **After CI Checks Pass** 才會等待檢查通過。
 掃描結果、誤報判斷及使用方式見 [安全檢查紀錄](docs/security-review.md)。

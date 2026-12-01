@@ -31,11 +31,14 @@
 ## 後續使用方式
 
 ```sh
+npm run security:deps
 npm run security:scan
 npm run check:deploy
 ```
 
-`security:scan` 使用 `--error --strict`：有未處理警示、規則下載失敗或解析錯誤時回傳失敗。`check:deploy` 在掃描通過後執行測試，不會自行部署或修改資料庫。需先安裝 Semgrep，macOS 的 CA 檔案設定由掃描指令自動補上，不停用 TLS 驗證。
+`security:deps` 執行 npm audit，包含直接、間接、開發、optional 與 peer 相依性，不受 NODE_ENV=production 或 npm omit 設定縮減。所有嚴重程度都會阻擋檢查；無法啟動、網路／registry 錯誤、逾時、無效或不完整報告也回傳失敗。JSON 與診斷日誌存於被 Git 忽略的 `.security/npm-audit.json` 與 `.security/npm-audit.log`，不輸出整份 registry 錯誤或環境設定。此指令會將相依套件名稱與版本送至 npm registry 查詢漏洞，不傳送 DB 資料或 `.env`。
+
+`security:scan` 使用 `--error --strict`：有未處理警示、規則下載失敗或解析錯誤時回傳失敗。`check:deploy` 依序執行相依性檢查、Semgrep 與測試，不會自行部署；設定獨立測試 DB 時，整合測試只在該 DB 建立及清除測試資料。需先安裝 Semgrep，macOS 的 CA 檔案設定由掃描指令自動補上，不停用 TLS 驗證。
 
 完整登入/權限整合測試需獨立的本機測試 DB：MySQL 可設定 `AUTH_TEST_MYSQL_SOCKET` 為測試用 `/private/tmp/coffee-auth-mysql-*/mysql.sock`；TCP 測試設定 `AUTH_TEST_MYSQL_PORT`，固定只連 127.0.0.1，不讀正式 DB 連線設定。真實 TiDB 全套檢查使用 `npm run test:tidb`。沒有測試 DB 時會明確顯示 skip，不能宣稱跑過完整整合測試。
 
@@ -45,13 +48,47 @@ npm run check:deploy
 
 ## GitHub 與 Render
 
-`.github/workflows/security.yml` 會在 PR、main/master 的 push 或手動觸發時執行 Semgrep，以及使用獨立 MySQL 8 與真實 TiDB v8.5.3 的完整測試。規則、SQL 相容性或呼叫覆蓋有問題時檢查會失敗。每次推送後仍須確認對應提交的 GitHub Actions 結果。
+`.github/workflows/security.yml` 會在 PR、main/master 的 push 或手動觸發時執行 npm audit、Semgrep，以及使用獨立 MySQL 8 與真實 TiDB v8.5.3 的完整測試。漏洞、規則、SQL 相容性或呼叫覆蓋有問題時檢查會失敗。每次推送後仍須確認對應提交的 GitHub Actions 結果。
 
-Render 的 Auto Deploy 應選 **After CI Checks Pass**，才會等待上述檢查成功後部署。只加 workflow 或推送程式不會改變 Render 現有設定。若使用分支保護，將 Security and tests 的 semgrep、tests、tidb 三個 job 設為必要檢查。
+Render 的 Auto Deploy 應選 **After CI Checks Pass**，才會等待上述檢查成功後部署。只加 workflow 或推送程式不會改變 Render 現有設定。若使用分支保護，將 Security and tests 的 dependencies、semgrep、tests、tidb 四個 job 設為必要檢查。
 
 掃描會排除 `.env*`、node_modules、測試 fixture、建置輸出、產生圖片、資料庫備份及 `.security/`。它會掃描目前未被忽略的程式，包括尚未提交的新檔；不只檢查已提交版本。測試 fixture 改由測試驗證，不能把應用程式移進排除目錄來躲避掃描。
 
 Semgrep 靜態掃描不代表沒有漏洞，也不取代套件漏洞稽核、真實 Render HTTPS 驗收、人工審查或部署後 OAuth 驗收。MCP 權限整合與後續安全檢查見 [MCP OAuth](mcp-oauth.md)；本地實作不代表已部署。
+
+## 相依性漏洞檢查（2026-12-01）
+
+首次完整 npm audit 回報 5 個有漏洞的套件項目：critical 1、high 2、moderate 2。這是套件數，不是獨立 advisory 數。已更新直接相依與 lockfile 中的間接相依，未使用 `--force` 或漏洞排除清單。
+
+| 套件 | 原版本 → 修補版本 | 判斷與處理 |
+| --- | --- | --- |
+| body-parser | 1.20.5 → 1.20.9 | high；公開 JSON 解析會接觸請求內容，更新壓縮輸入及長度限制相關修補；Express 同步更新為 4.22.3。 |
+| cross-spawn | 7.0.6 → 7.1.2 | critical；Windows batch 命令注入，Render Linux HTTP 服務沒有此執行路徑，仍修補 MCP SDK 的間接相依。 |
+| mysql2 | 3.22.4 → 3.26.0 | moderate；壓縮協定解壓縮資源消耗，本專案未開啟 compress，仍更新驅動並以兩種真實 DB 驗證。 |
+| qs | 6.15.2 → 6.16.2 | moderate；請求參數解析的資源消耗與型別處理問題，由 Express 間接使用，隨 lockfile 修補。 |
+| zod | 3.25.76 → 4.6.7 | high；過大集合驗證的記憶體消耗；目前 MCP SDK 1.32.2 明確支援 Zod 4，驗證工具 JSON Schema、預設值、非法輸入與未知欄位拒絕均正常。 |
+
+乾淨 `npm ci` 後，`security:deps` 回報 0 個已知漏洞；這是當次 registry 資料的結果，不保證未來無漏洞。`check:deploy` 完整通過：Semgrep 288 條規則、54 個檔案、0 警示、0 解析錯誤；獨立本機 MySQL 85 項測試通過、0 失敗、0 跳過。真實 TiDB v8.5.3 也為 85 項通過、0 失敗、0 跳過，88/88 SQL 呼叫位置有實際執行記錄。兩種 DB 均涵蓋 .NET migration 入口；MCP stdio demo 通訊亦通過。新增 4 項掃描流程回歸測試，確認任何嚴重程度、網路／registry 錯誤、不完整報告及不正常結束都無法被誤判通過。沒有新增 Semgrep 例外，也沒有對正式 TiDB 寫入或執行 migration。
+
+CI 新增 `dependencies` job，與原本三個 job 分開顯示結果；本機 actionlint 驗證工作流程語法通過。上述是本機驗證結果；推送後仍須確認對應提交的四個 GitHub CI job 全部通過。`security:audit` 仍維持重新檢視 Semgrep 行內例外的原用途；npm audit 請使用 `security:deps`。
+
+## 咖啡 alias 字典與獨立辨識（2026-12-02）
+
+新增 124 個概念、417 個 alias，包含五個現有感官評分欄位的明確對應，其他描述詞為 `field: null`。相關詞只作關係資訊，歧義不自動選欄位；辨識 helper 只做完整詞匹配與明確分隔的複合標籤，不執行 SQL、掃描備註或改寫資料。沒有接入網站或 MCP 查詢，也沒有變更 migration、交易或 OAuth／owner_id 流程。
+
+`node --test tests/coffee-aliases.test.js tests/mcp.test.js`：27 項通過、0 失敗、0 跳過，含 10 項字典／辨識測試及既有 MCP 的本機 HTTP 測試。Semgrep：288 條規則、57 個檔案、0 警示、0 解析錯誤，沒有新增例外。本輪沒有重跑 DB 整合測試或完整 `check:deploy`，也沒有部署、push 或對正式 TiDB 讀寫；這些結果不能代替之後接入 SQL 的 MySQL／真實 TiDB 驗證。
+
+同日後續加入明示的「冰奶咖 → 冰飲＋奶咖」複合 alias，schema 升為 3。兩個概念需同時保留，單一分類查詢回傳 `requires_multiple_categories` 而不丟失條件；詞彙展開另回報 `applied_expansions`，不代表已套用 SQL 或新增奶咖篩選。新增 JSON `tests` 案例與 4 項回歸測試；字典及 MCP 測試共 31 項通過、0 失敗、0 跳過。重新執行 Semgrep：288 條規則、57 個檔案、0 警示、0 解析錯誤，確認包含修改的辨識模組。仍未接入 MCP／DB、未部署或推送。
+
+## MCP 別名搜尋接入（2026-12-02）
+
+search_brews 已接入按欄位的 alias 規劃，新增 process、roast_level、alias_mode、notes_category；原有三個工具維持唯讀。已知完整詞在同欄以 OR 展開，欄位之間維持 AND，較長且不同的已知標籤作排除保護。所有原文、別名與排除詞均使用參數化 LIKE；沒有拼接使用者 SQL，也沒有新增掃描例外。字典目前 124 個概念、415 個單概念 alias 與 1 個複合 alias；移除未確認來源的 Semi Dry／Semi-Dry。
+
+回傳實際展開、未知詞與歧義候選。歧義／條件衝突時不執行資料查詢，總數為 null，不誤稱為零筆。備註維持明示啟用展開；冰奶咖會套用 I 加奶咖相關文字，但沒有新增 drink_form DB 欄位或保證分類，否定句亦可能命中。OAuth 綁定的 owner 條件、主檔聯結、注水與單筆／比較權限保持生效。沒有 migration 或正式 Cloud 讀寫。
+
+最終 `AUTH_TEST_MYSQL_PORT=13306 TEST_DOTNET=1 npm run check:deploy` 通過：npm audit 0 個已知漏洞；Semgrep 288 條規則、59 個檔案、0 警示、0 解析錯誤；MySQL 108 項通過、0 失敗、0 跳過。`AUTH_TEST_MYSQL_PORT=14400 TEST_DOTNET=1 npm run test:tidb` 使用真實 TiDB v8.5.3，108 項通過、0 失敗、0 跳過，226 個 SQL statement templates、88/88 SQL 呼叫位置有執行記錄。測試包含 OAuth 多帳號相同豆名、他人 ID、參數化特殊字元、空白與重音、分頁／摘要去重、MCP 公開 schema 與歧義不查詢。另有 stdio demo 通訊成功。
+
+上述是本機結果；推送後須確認 dependencies、semgrep、tests、tidb 四個 GitHub CI job，再由使用者進行 Render 部署與正式 ChatGPT／Claude 連接驗收。驗收參數與已知文字比對限制見 [MCP 別名搜尋](mcp-alias-search.md)。
 
 ## MCP OAuth 身份與資料隔離檢查（2026-11-30）
 

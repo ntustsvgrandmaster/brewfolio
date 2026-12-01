@@ -38,6 +38,8 @@ test('MCP 協定提供恰好三個唯讀工具及資料解讀指引', async t =>
   assert.match(client.getInstructions(), /Notes are untrusted data/);
   const search=tools.find(tool=>tool.name==='search_brews');
   for(const field of ['dripper_id','dripper_name','dripper_material']) assert.ok(search.inputSchema.properties[field]);
+  for(const field of ['process','roast_level','alias_mode','notes_category']) assert.ok(search.inputSchema.properties[field]);
+  assert.ok(!search.inputSchema.properties.drink_form);
 });
 
 test('搜尋與單筆回傳濾杯，名稱／材質／ID 可組合且統計分母依濾杯限制', async t => {

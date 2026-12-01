@@ -7,7 +7,8 @@
     "test:tidb": "node scripts/test-tidb.js",
     "security:scan": "node scripts/security-scan.js",
     "security:audit": "node scripts/security-scan.js --audit",
-    "check:deploy": "npm run security:scan && npm test",
+    "security:deps": "node scripts/dependency-audit.js",
+    "check:deploy": "npm run security:deps && npm run security:scan && npm test",
     "start": "node --env-file-if-exists=.env backend/server.js",
     "db:migrate": "node --env-file-if-exists=.env database/migrate.js",
     "db:check": "node --env-file-if-exists=.env scripts/db-check.js",
@@ -21,10 +22,10 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "bonjour-service": "^1.4.0",
     "cors": "^2.8.5",
-    "express": "^4.18.2",
+    "express": "^4.22.3",
     "express-rate-limit": "^8.7.3",
-    "mysql2": "^3.6.0",
-    "zod": "^3.25.76"
+    "mysql2": "^3.26.0",
+    "zod": "^4.6.7"
   },
   "engines": {
     "node": ">=22.9.0"

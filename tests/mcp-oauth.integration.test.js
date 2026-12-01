@@ -208,6 +208,63 @@ test('OAuth 驗證身份決定所有 MCP 個人資料範圍',{
     assert.deepEqual((await call(aliceMcp,'get_brew',{brew_id:a.first})).structuredContent.brew.dripper,{id:a.dripper,name:'V60',material:null});
     assert.equal((await api(`/api/drippers/${a.dripper}`,'PUT',{name:'V60',material:'樹脂'},alice)).status,200);
   });
+  await t.test('別名展開、焙度處理法與奶咖備註經真實 SQL 執行且維持 OAuth 隔離',async()=>{
+    const [savedBeans]=await pool.query('SELECT id,beans_name,process,roast_level FROM myBeans WHERE id IN (?,?,?)',[a.bean,b.bean,ad.bean]);
+    const [savedDrippers]=await pool.query('SELECT id,name,material FROM drippers WHERE id IN (?,?)',[a.dripper,a.ceramic]);
+    const [savedBrews]=await pool.query('SELECT id,H_I,notes FROM brews WHERE id IN (?,?)',[a.first,a.second]);
+    try {
+      for(const item of [a,b,ad]) await pool.query("UPDATE myBeans SET beans_name='巴拿馬 藝伎 Geisha',process='Washed',roast_level='Light Roast' WHERE id=?",[item.bean]);
+      await pool.query("UPDATE drippers SET name='Hario Switch',material='Resin' WHERE id=?",[a.dripper]);
+      await pool.query("UPDATE drippers SET name='MUGEN x SWITCH' WHERE id=?",[a.ceramic]);
+      await pool.query("UPDATE brews SET notes='冰奶咖，蜂蜜風味' WHERE id=?",[a.first]);
+      await pool.query("UPDATE brews SET H_I='H',notes='熱奶咖' WHERE id=?",[a.second]);
+      const search=async filters=>{
+        const response=await call(aliceMcp,'search_brews',filters);
+        assert.notEqual(response.isError,true,JSON.stringify(response));return response.structuredContent;
+      };
+      const result=await search({bean_name:'瑰夏',process:'水洗',roast_level:'淺焙',limit:1});
+      assert.equal(result.total_matching_brews,2);assert.equal(result.has_more,true);
+      assert.deepEqual(result.beans.map(bean=>bean.id),[a.bean]);
+      assert.equal(result.beans[0].evidence.brew_count,2);
+      assert.ok(result.brews.every(row=>[a.first,a.second].includes(row.id)));
+      assert.deepEqual(result.applied_expansions.map(e=>e.matched),['variety.geisha','process.washed','roast.light']);
+      const next=await search({bean_name:'Gesha',limit:1,offset:1});
+      assert.equal(next.total_matching_brews,2);assert.notEqual(next.brews[0].id,result.brews[0].id);
+      assert.equal((await search({bean_name:'瑰夏',alias_mode:'literal'})).total_matching_brews,0);
+      for(const args of [{bean_name:'瑰夏',bean_id:b.bean},{bean_name:"藝伎%' OR 1=1 --"},
+        {bean_name:'瑰夏',dripper_id:b.dripper},{bean_name:'Geisha',process:'日曬'}]) {
+        assert.equal((await search(args)).total_matching_brews,0);
+      }
+      const dripper=await search({dripper_name:'Switch',dripper_material:'樹脂'});
+      assert.deepEqual(dripper.brews.map(row=>row.id),[a.first]);
+      assert.equal(dripper.beans.find(bean=>bean.id===a.bean).evidence.brew_count,1);
+      const milk=await search({notes_query:'冰奶咖',notes_category:'drink_form'});
+      assert.deepEqual(milk.brews.map(row=>row.id),[a.first]);
+      assert.equal(milk.effective_filters.drink_type,'I');
+      assert.deepEqual(milk.applied_expansions.map(e=>e.matched),['drink.iced','drink_form.milk']);
+      assert.equal(milk.beans.find(bean=>bean.id===a.bean).evidence.brew_count,1);
+      assert.equal((await search({notes_query:'冰奶咖',notes_category:'drink_form',drink_type:'H'})).query_executed,false);
+      const honey=await search({notes_query:'Honey',notes_category:'auto'});
+      assert.equal(honey.query_executed,false);assert.equal(honey.total_matching_brews,null);
+      assert.deepEqual(honey.ambiguous_terms[0].candidates.map(e=>e.id),['process.honey','sensory.honey']);
+      assert.deepEqual((await search({notes_query:'Honey',notes_category:'sensory'})).brews.map(row=>row.id),[a.first]);
+      assert.equal((await search({roast_level:'Light Medium Roast'})).search_status,'needs_clarification');
+      const unknown=await search({bean_name:'我自訂的未知豆名'});
+      assert.equal(unknown.total_matching_brews,0);assert.equal(unknown.unknown_terms[0].action,'literal_search');
+      await pool.query("UPDATE drippers SET name='Kalita Wave' WHERE id=?",[a.dripper]);
+      await pool.query("UPDATE drippers SET name='Kalita   Wave' WHERE id=?",[a.ceramic]);
+      assert.deepEqual((await search({dripper_name:'Kalita   Wave'})).brews.map(row=>row.id),[a.first]);
+      assert.deepEqual((await search({dripper_name:'Kalita   Wave',alias_mode:'literal'})).brews.map(row=>row.id),[a.second]);
+      await pool.query("UPDATE myBeans SET beans_name='Catuaí' WHERE id=?",[a.bean]);
+      assert.equal((await search({bean_name:'Catuai'})).total_matching_brews,2);
+      await pool.query("UPDATE myBeans SET beans_name='Tarrazú' WHERE id=?",[a.bean]);
+      assert.equal((await search({bean_name:'Tarrazu'})).total_matching_brews,2);
+    } finally {
+      for(const row of savedBeans) await pool.query('UPDATE myBeans SET beans_name=?,process=?,roast_level=? WHERE id=?',[row.beans_name,row.process,row.roast_level,row.id]);
+      for(const row of savedDrippers) await pool.query('UPDATE drippers SET name=?,material=? WHERE id=?',[row.name,row.material,row.id]);
+      for(const row of savedBrews) await pool.query('UPDATE brews SET H_I=?,notes=? WHERE id=?',[row.H_I,row.notes,row.id]);
+    }
+  });
   await t.test('拒絕錯誤 audience、scope、過期、共用 token 與跨 client 交換',async()=>{
     for(const value of [undefined,'test-only-shared-token',randomBytes(32).toString('hex')]) assert.equal(await status(value),401);
     const badResource=await begin(alice,{resource:'https://elsewhere.example/mcp'});assert.ok(new URL(badResource.response.headers.get('location')).searchParams.get('error'));

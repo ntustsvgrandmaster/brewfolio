@@ -1,4 +1,5 @@
 const { parseSearch } = require('./search');
+const { planSearch } = require('./search-aliases');
 
 const interpretation = {
   ratings: '1–5 subjective sensory intensity, not quality or preference; null means not rated. Never sum into an overall quality score.',
@@ -65,16 +66,20 @@ function createCoffeeService(repository) {
   return {
     async search(input) {
       const filters = parseSearch(input);
+      const plan = planSearch(filters);
+      if (!plan.ready) return { ...meta(), ...plan.metadata, applied_filters: filters,
+        total_matching_brews: null, returned_brew_count: 0, has_more: false, next_offset: null,
+        beans_truncated: false, bean_summary_scope: 'Search was not executed; clarify ambiguous terms first.', beans: [], brews: [] };
       const result = await repository.search(filters);
       return {
-        ...meta(), applied_filters: filters,
+        ...meta(), ...plan.metadata, applied_filters: filters, effective_filters: plan.filters,
         total_matching_brews: result.total,
         returned_brew_count: result.rows.length,
         has_more: filters.offset + result.rows.length < result.total,
         next_offset: filters.offset + result.rows.length < result.total && filters.offset + result.rows.length <= 10000
           ? filters.offset + result.rows.length : null,
         beans_truncated: result.beansTruncated,
-        bean_summary_scope: 'Bean identity/availability, dripper ID/name/material, drink_type and dates apply to all evidence counts. min_aroma, starred and notes_query apply only to matching_count and returned brews. Includes beans with zero records in that scope. Up to 100 beans ordered by ID; narrow bean filters if truncated. Unlinked historical brews are never merged into master summaries.',
+        bean_summary_scope: 'Bean identity/availability/process/roast, dripper ID/name/material, effective drink_type and dates apply to all evidence counts. min_aroma, starred and notes_query apply only to matching_count and returned brews. Alias alternatives are OR within each field; fields combine with AND and each row is counted once. Notes are textual evidence, not a drink classification or preference. Includes beans with zero records in that scope. Up to 100 beans ordered by ID; narrow bean filters if truncated. Unlinked historical brews are never merged into master summaries.',
         beans: result.beans.map(mapSummary),
         brews: result.rows.map(row => mapBrew(row)),
       };
