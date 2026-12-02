@@ -90,6 +90,14 @@ search_brews 已接入按欄位的 alias 規劃，新增 process、roast_level�
 
 上述是本機結果；推送後須確認 dependencies、semgrep、tests、tidb 四個 GitHub CI job，再由使用者進行 Render 部署與正式 ChatGPT／Claude 連接驗收。驗收參數與已知文字比對限制見 [MCP 別名搜尋](mcp-alias-search.md)。
 
+## MCP 搜尋表達能力與彙總（2026-12-02）
+
+依使用者選定範圍完成優先順序 1–3，MCP 0.4.0 仍為三個唯讀工具：include_pours 以一個 owner-scoped 批次查詢取得最多 20 杯的注水；processes／roast_levels 接字典 ID／別名並回報 resolved_terms；缺主檔 metadata 的排除數依其他條件、去重後計算。新增投料比例區間與整批結果的精確中位數／範圍／有效件數，三個固定視窗函數查詢在同一讀取快照內完成，不載入全部紀錄或只算當頁。
+
+每筆 match_basis 僅記錄實際滿足的條件，未引入相似度分數或默默放寬。比例註明水密度假設，缺冰不補零，獨立指標中位數不冒充實際配方。所有新查詢及聚合保留 OAuth owner 限制與參數化 SQL。沒有新增掃描例外、migration、drink_form／brew_method 欄位，也沒有寫入正式 Cloud。
+
+最終 MySQL `check:deploy` 與真實 TiDB v8.5.3 `test:tidb` 各 117 項通過、0 失敗、0 跳過，含舊 .NET 入口。TiDB 255 個 SQL templates、88/88 SQL 呼叫位置覆蓋；新增真實多帳號、批次查詢數、比例端點、奇偶／空集合中位數、metadata 缺值聯集及分頁案例。npm audit 0 個已知漏洞；Semgrep 288 條規則、61 個檔案、0 警示、0 解析錯誤。推送後須確認 dependencies、semgrep、tests、tidb 四個 CI job，再由使用者部署與驗收；驗收方式見 [MCP 搜尋與配方彙總](mcp-search-summary.md)。
+
 ## MCP OAuth 身份與資料隔離檢查（2026-11-30）
 
 新增網站帳號 OAuth Code + PKCE、明確同意頁及逐請求 owner 綁定，停用共用 token 與真實資料 stdio 入口。搜尋、摘要、單筆、比較與注水全部依 token 對應的網站帳號隔離；不接受 AI 指定 user_id。Token、code 與 client secret 只存雜湊，支援輪替、撤銷及網站 Session 連動失效。

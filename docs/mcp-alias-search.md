@@ -1,6 +1,6 @@
 # MCP 別名搜尋與驗收
 
-2026-12-02 已在服務端接入，MCP 版本 0.3.0，仍為 search_brews、get_brew、compare_brews 三個唯讀工具。不需要 migration。Render 部署與正式連接驗收由使用者操作；部署後需讓 MCP client 更新工具定義，再依下方案例驗收。
+2026-12-02 已在服務端接入，MCP 目前版本 0.4.0，仍為 search_brews、get_brew、compare_brews 三個唯讀工具。不需要 migration。Render 部署與正式連接驗收由使用者操作；部署後需讓 MCP client 更新工具定義，再依下方案例驗收。0.4.0 新增的注水、清單篩選與比例彙總另見 [MCP 搜尋與配方彙總](mcp-search-summary.md)。
 
 ## 查詢方式
 
@@ -10,6 +10,7 @@
 | --- | --- |
 | bean_name | 品種、國家、地區、豆款類型的名稱；只查本人豆款主檔名稱，不能憑名稱認定同款豆或合併主鍵。 |
 | process / roast_level | 各自查本人豆款主檔的既有欄位；影響全部證據統計，沒有把商業焙度名稱換算成通用尺度。 |
+| processes / roast_levels | 每組最多 10 個 ID 或別名，以 OR 組合；不能同時傳同類的單數欄位。回傳 resolved_terms；不同組仍是 AND。 |
 | dripper_name | 濾杯、器具與品牌的名稱；以本人有效 dripper 關聯為範圍，不推論材質。 |
 | dripper_material | 材質名稱；與名稱及 dripper_id 以 AND 組合。 |
 | notes_query | 預設字面搜尋，不自動套用字典。 |
@@ -57,7 +58,7 @@
 
 應回傳 process.honey 與 sensory.honey，query_executed=false、總數 null。若意圖是蜂蜜風味備註，改用 notes_category=sensory；若是處理法則用 process=Honey。`{"roast_level":"Light Medium Roast"}` 同樣回傳兩個候選，不把中淺與淺中合併。`{"bean_name":"Mocha"}` 不展開，需釐清；若只要搜尋這串原文，可明示 alias_mode=literal。
 
-## 驗證範圍
+## 0.3.0 的驗證紀錄
 
 本機 MySQL 與真實 TiDB v8.5.3 各 **108 項通過、0 失敗、0 跳過**，包含 .NET migration 入口及 OAuth HTTP / MCP。TiDB 的 88/88 SQL 呼叫位置有執行記錄，並實際執行 alias 的多項 OR、排除條件、UTF-8 collation、重音拼寫、空白、統計、分頁、備註與冷熱的複合條件。兩個使用者與管理員使用相同豆名時，仍只取得 OAuth 身份對應的資料；他人 ID 與特殊字元查詢均不越權。
 

@@ -4,6 +4,8 @@
 
 MCP 搜尋已接入 [Coffee alias 名單](coffee-aliases.md)，按欄位展開已知完整詞，並回報套用內容、歧義與未知詞。備註預設維持字面搜尋。新參數、回傳契約及驗收範例見 [MCP 別名搜尋](mcp-alias-search.md)。服務端完成不代表已部署至 Render 或在正式 ChatGPT／Claude 連接驗收。
 
+MCP 0.4.0 另支援搜尋附帶注水、處理法／焙度 ID 清單、缺值排除計數、比例篩選與整批結果中位數。參數與完整範例見 [MCP 搜尋與配方彙總](mcp-search-summary.md)。
+
 ## 最快驗證：不需要 MySQL 或模型金鑰
 
 在專案目錄執行：
@@ -106,9 +108,9 @@ npx @modelcontextprotocol/inspector@latest
 - `dripper_id` 是精確的本人濾杯 ID；`dripper_name`（最多 100 字）與 `dripper_material`（最多 50 字）會先辨認完整詞，已知詞展開 alias 後做文字部分比對，未知詞保留字面搜尋；可用 `alias_mode: literal` 關閉展開。所有欄位以 AND 組合；同名不同材質可用材質縮小範圍。比較時先搜尋取得 brew ID，再呼叫 compare_brews。
 - 三個工具的每杯資料都回傳 `dripper: {id, name, material}` 或 null。material 可以是 null；dripper 為 null 表示未記錄或主檔不可用，不能推論為未用濾杯，也不按名稱猜測材質。`comparison.same_saved_dripper` 在雙方 ID 都存在時才回 true／false，否則是 null。
 - `notes_query` 是文字包含搜尋，不是向量、語意或網路搜尋。MySQL 的大小寫／字元比對依既有 collation；demo 使用一般字串比對。
-- 每頁最多 50 筆沖煮，預設 10 筆；offset 上限 10000。讀取 has_more、next_offset，不能把一頁當成完整歷史；到分頁上限需用豆款或日期縮小範圍。
+- 每頁最多 50 筆沖煮，預設 10 筆；include_pours=true 時最多 20 筆，以單一批次查詢附上這一頁的注水，notes 仍可能截斷。offset 上限 10000。讀取 has_more、next_offset，不能把一頁當成完整歷史；到分頁上限需用豆款或日期縮小範圍。
 - 豆款摘要最多 100 款，超過時 beans_truncated 為 true，需縮小豆款條件。沒有沖煮紀錄的豆款也會出現在摘要中。
-- 摘要中的 brew_count、aroma_rated_count、aroma_average、aroma_at_least_4_count 與 starred_count 套用豆款／可用狀態、濾杯、冰熱與日期條件；只有 matching_count 再套用最低香氣、星標與備註條件。未在此濾杯範圍使用過的本人豆款仍可顯示零筆。每次結果的 bean_summary_scope 都會說明這個差異；香氣平均最多保留四位小數，demo 與 MySQL 一致。
+- 豆款摘要中的 brew_count、aroma_rated_count、aroma_average、aroma_at_least_4_count 與 starred_count 套用豆款／可用狀態、處理法、焙度、濾杯、冰熱、日期及比例條件；只有 matching_count 再套用最低香氣、星標與備註條件。未在此範圍使用過的本人豆款仍可顯示零筆。另有 include_summary=true 的整批分布彙總，涵蓋分頁前全部最終符合紀錄。每次結果的 bean_summary_scope 都會說明差異；香氣平均最多保留四位小數，demo 與 MySQL 一致。
 
 濾杯搜尋示例（demo）：
 

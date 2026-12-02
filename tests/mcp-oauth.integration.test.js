@@ -26,11 +26,14 @@ test('OAuth 驗證身份決定所有 MCP 個人資料範圍',{
   const expectedSnapshot=/TiDB/i.test(serverInfo.version)?'START TRANSACTION WITH CONSISTENT SNAPSHOT'
     :'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY';
   const transactionStarts=[];
+  let pourReadQueries=0;
   // Run against the configured real engine; do not spoof its version or accepted syntax.
   const pool={query:actualPool.query.bind(actualPool),end:()=>actualPool.end(),getConnection:async()=>{
     const conn=await actualPool.getConnection();
     return {beginTransaction:()=>conn.beginTransaction(),commit:()=>conn.commit(),rollback:()=>conn.rollback(),release:()=>conn.release(),
       query:async(sql,params)=>{
+        const text=typeof sql==='string'?sql:sql.sql;
+        if(text.includes('FROM pours')) pourReadQueries++;
         if(typeof sql==='string' && /^START TRANSACTION/.test(sql)) {
           transactionStarts.push(sql);
         }
@@ -263,6 +266,88 @@ test('OAuth 驗證身份決定所有 MCP 個人資料範圍',{
       for(const row of savedBeans) await pool.query('UPDATE myBeans SET beans_name=?,process=?,roast_level=? WHERE id=?',[row.beans_name,row.process,row.roast_level,row.id]);
       for(const row of savedDrippers) await pool.query('UPDATE drippers SET name=?,material=? WHERE id=?',[row.name,row.material,row.id]);
       for(const row of savedBrews) await pool.query('UPDATE brews SET H_I=?,notes=? WHERE id=?',[row.H_I,row.notes,row.id]);
+    }
+  });
+  await t.test('批次注水、列舉 OR、比例、中位數與缺值排除經真實 DB 且不洩漏其他帳號',async()=>{
+    const [savedBeans]=await pool.query('SELECT id,process,roast_level FROM myBeans WHERE id IN (?,?)',[a.bean,b.bean]);
+    const [savedBrews]=await pool.query('SELECT id,H_I,bean_weight,water_vol,ice_vol,water_temp,aroma,notes FROM brews WHERE id IN (?,?)',[a.first,a.second]);
+    const extraBeans=[],extraBrews=[];
+    const search=async args=>{
+      const response=await call(aliceMcp,'search_brews',args);
+      assert.notEqual(response.isError,true,JSON.stringify(response));return response.structuredContent;
+    };
+    async function addBean(label,process,roast_level){
+      const response=await api('/api/beans','POST',{beans_name:label,process,roast_level},alice);
+      assert.equal(response.status,200);extraBeans.push(response.data.id);return response.data.id;
+    }
+    async function addBrew(bean_id,overrides={},pours=[]){
+      const response=await api('/api/brews','POST',{brew:{H_I:'I',bean_id,bean_weight:15,water_vol:150,
+        ice_vol:75,water_temp:92,aroma:4,notes:'SEARCH_FEATURE',...overrides},pours},alice);
+      assert.equal(response.status,200);extraBrews.push(response.data.id);return response.data.id;
+    }
+    try {
+      for(const item of [a,b]) await pool.query("UPDATE myBeans SET process='Washed',roast_level='Light Roast' WHERE id=?",[item.bean]);
+      await pool.query("UPDATE brews SET H_I='I',bean_weight=15,water_vol=150,ice_vol=75,water_temp=90,aroma=4,notes='SEARCH_FEATURE' WHERE id=?",[a.first]);
+      await pool.query("UPDATE brews SET H_I='I',bean_weight=15,water_vol=180,ice_vol=0,water_temp=94,aroma=5,notes='SEARCH_FEATURE' WHERE id=?",[a.second]);
+      const ultra=await addBean('Ultra feature','水洗','極淺焙');
+      const mid=await addBean('Middle feature','水洗','中淺焙');
+      const missing=await addBean('Missing feature',null,null);
+      const noProcess=await addBean('No process feature',null,'淺焙');
+      const ultraBrew=await addBrew(ultra,{bean_weight:null,water_vol:100,ice_vol:null,water_temp:null},[
+        {pour_order:2,volume_ml:80,duration_s:10,wait_s:null},{pour_order:0,volume_ml:20,duration_s:null,wait_s:0},
+      ]);
+      await addBrew(mid);const missingBrew=await addBrew(missing);await addBrew(noProcess);
+      const orphan=await addBrew(null);
+      // Legacy snapshots do not fill missing master metadata for the filter.
+      await pool.query("UPDATE brews SET process='Washed',roast_level='Light Roast' WHERE id=?",[orphan]);
+      const common={drink_type:'I',roast_levels:['roast.light','roast.ultra_light'],processes:['process.washed'],min_aroma:4};
+      const before=pourReadQueries;
+      const result=await search({...common,include_pours:true,include_summary:true,limit:2});
+      assert.equal(pourReadQueries-before,1,'one batch pours read, regardless of returned brew count');
+      assert.equal(result.total_matching_brews,3);assert.equal(result.returned_brew_count,2);assert.equal(result.has_more,true);
+      assert.equal(result.excluded_missing_metadata,3,'union of missing fields, same owner and other filters');
+      assert.deepEqual(result.resolved_terms.map(term=>term.id),['process.washed','roast.light','roast.ultra_light']);
+      assert.ok(result.brews.every(row=>[a.first,a.second,ultraBrew].includes(row.id)));
+      assert.deepEqual(result.brews.find(row=>row.id===ultraBrew).pours.map(p=>p.pour_order),[0,2]);
+      assert.equal(result.brews.find(row=>row.id===ultraBrew).pours[0].wait_s,0);
+      assert.equal(result.brews.find(row=>row.id===ultraBrew).match_basis.find(item=>item.field==='roast_level').resolved_ids[0],'roast.ultra_light');
+      const metrics=result.summary.metrics;
+      assert.equal(result.summary.brew_count,3);
+      assert.deepEqual(metrics.water_temperature_c,{valid_count:2,missing_or_invalid_count:1,min:90,max:94,median:92});
+      assert.deepEqual(metrics.water_to_coffee_ratio,{valid_count:2,missing_or_invalid_count:1,min:10,max:12,median:11});
+      assert.equal(metrics.ice_fraction.valid_count,2);assert.equal(metrics.ice_fraction.missing_or_invalid_count,1);
+      assert.ok(Math.abs(metrics.ice_fraction.median-1/6)<1e-12);
+      const page=await search({...common,include_summary:true,limit:1,offset:2});
+      assert.deepEqual(page.summary,result.summary);assert.equal(page.excluded_missing_metadata,3);
+      const bounded=await search({...common,water_to_coffee_ratio:{min:9,max:13}});
+      assert.deepEqual(new Set(bounded.brews.map(row=>row.id)),new Set([a.first,a.second]));
+      assert.equal(bounded.excluded_missing_metadata,3);
+      assert.deepEqual((await search({...common,ice_fraction:{min:0,max:0}})).brews.map(row=>row.id),[a.second]);
+      assert.deepEqual((await search({...common,ice_fraction:{min:1/3,max:1/3}})).brews.map(row=>row.id),[a.first]);
+      assert.equal((await search({...common,notes_query:'does-not-exist'})).excluded_missing_metadata,0);
+      const unchanged=pourReadQueries;
+      assert.ok((await search(common)).brews.every(row=>!Object.hasOwn(row,'pours')));
+      assert.equal(pourReadQueries,unchanged);
+      const empty=await search({...common,bean_id:b.bean,include_pours:true,include_summary:true});
+      assert.equal(empty.total_matching_brews,0);assert.equal(empty.excluded_missing_metadata,0);
+      assert.equal(pourReadQueries,unchanged,'empty pages do not issue a pours query');
+      for(const metric of Object.values(empty.summary.metrics)) assert.deepEqual(metric,{valid_count:0,missing_or_invalid_count:0,min:null,max:null,median:null});
+      assert.deepEqual((await search({bean_id:missing,include_pours:true})).brews.find(row=>row.id===missingBrew).pours,[]);
+      const ambiguous=await search({roast_levels:['Light Medium Roast'],include_summary:true});
+      assert.equal(ambiguous.query_executed,false);assert.equal(ambiguous.excluded_missing_metadata,null);assert.equal(ambiguous.summary,null);
+      await pool.query('UPDATE brews SET bean_weight=20,water_vol=200,ice_vol=100,water_temp=92 WHERE id=?',[ultraBrew]);
+      const odd=await search({...common,include_summary:true});
+      assert.equal(odd.summary.metrics.water_to_coffee_ratio.median,10);assert.equal(odd.summary.metrics.water_temperature_c.median,92);
+      assert.ok(Math.abs(odd.summary.metrics.ice_fraction.median-1/3)<1e-12);
+    } finally {
+      if(extraBrews.length){
+        await pool.query('DELETE FROM pours WHERE brew_id IN (?)',[extraBrews]);
+        await pool.query('DELETE FROM brews WHERE id IN (?)',[extraBrews]);
+      }
+      if(extraBeans.length) await pool.query('DELETE FROM myBeans WHERE id IN (?)',[extraBeans]);
+      for(const row of savedBeans) await pool.query('UPDATE myBeans SET process=?,roast_level=? WHERE id=?',[row.process,row.roast_level,row.id]);
+      for(const row of savedBrews) await pool.query('UPDATE brews SET H_I=?,bean_weight=?,water_vol=?,ice_vol=?,water_temp=?,aroma=?,notes=? WHERE id=?',
+        [row.H_I,row.bean_weight,row.water_vol,row.ice_vol,row.water_temp,row.aroma,row.notes,row.id]);
     }
   });
   await t.test('拒絕錯誤 audience、scope、過期、共用 token 與跨 client 交換',async()=>{

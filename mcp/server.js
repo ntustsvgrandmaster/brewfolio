@@ -8,7 +8,7 @@ const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint
 
 function createMcpServer(repository, { logger = console.error } = {}) {
   const service = createCoffeeService(repository);
-  const server = new McpServer({ name: 'brewfolio', version: '0.3.0' }, { instructions });
+  const server = new McpServer({ name: 'brewfolio', version: '0.4.0' }, { instructions });
   const run = callback => async args => {
     try {
       const result = await callback(args);
@@ -26,7 +26,7 @@ function createMcpServer(repository, { logger = console.error } = {}) {
   };
   server.registerTool('search_brews', {
     title: '搜尋沖煮與豆款證據',
-    description: 'Search only the current OAuth user. Known whole coffee terms in bean_name, process, roast_level, dripper_name/material expand to lexical aliases; qualified/unknown phrases stay literal. No free-text parsing. alias_mode=literal disables expansion. Inspect applied_expansions, unknown_terms and ambiguous_terms. needs_clarification means no query ran and total_matching_brews=null: ask the user, never treat it as zero results. Notes stay literal unless notes_category is explicitly set; drink_form is notes evidence only, never an exhaustive milk/black classification. 冰奶咖 with notes_category=drink_form adds drink_type=I AND milk-related notes words, not cold brew. Do not infer preference from notes matches or negations. All fields combine with AND, aliases within a field with OR; rows count once. Process/roast/dripper/temperature/date filters scope all bean evidence; notes/aroma/star affect matching_count only. Includes beans with no brews. Use get_brew for complete recipe and notes. No arbitrary owner ID, SQL, web search or taste ranking.',
+    description: 'Search only the current OAuth user. Whole coffee terms expand to scoped aliases; unknown/qualified phrases stay literal. processes/roast_levels accept up to 10 IDs or aliases each, OR within each list and AND across fields; no adjacent-roast inference or ordinal roast ranges. Singular process/roast_level remain supported but cannot be mixed with their lists. Inspect resolved_terms, applied_expansions and unknown_terms. Ambiguity returns candidates, query_executed=false and total=null; ask the user. Ratios derive from recorded inputs: water_to_coffee_ratio excludes ice; ice_fraction assumes water approximately 1 g/ml, not measured output. include_pours attaches ordered pours for the page with one batch query (limit<=20); notes can still be truncated. include_summary gives exact metrics across ALL matches before pagination, with valid/missing counts. excluded_missing_metadata counts distinct brews missing requested process/roast master labels after other filters; match_basis lists satisfied filters, not similarity or preference, with no relaxation. Notes stay literal unless notes_category is explicit; drink_form is notes evidence only. 冰奶咖 plus drink_form adds I AND milk-related notes, not cold brew; negations may match. Identity/process/roast/dripper/temperature/date/ratio filters scope all bean evidence, while notes/aroma/star affect matching_count only. alias_mode=literal disables expansion; concept IDs require expand mode. No arbitrary owner, SQL or taste ranking.',
     inputSchema: searchSchema, annotations,
   }, run(args => service.search(args)));
   server.registerTool('get_brew', {

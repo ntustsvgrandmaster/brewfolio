@@ -115,7 +115,7 @@ test('alias notes matching handles full-length stored notes before preview trunc
 test('SQL alias alternatives and protected labels remain bound values with escaped LIKE input',()=>{
   const sql=sqlFilters(parseSearch({bean_name:'藝妓',dripper_name:'Switch',notes_query:"%' OR 1=1 --"}));
   assert.ok(sql.bean.some(value=>value.includes(' OR ')));
-  assert.ok(sql.base.some(value=>value.startsWith('NOT (')));
+  assert.ok(sql.base.some(value=>value.includes('AND NOT (')));
   assert.ok(sql.beanParams.includes('%Geisha%'));assert.ok(sql.beanParams.includes('%Gesha%'));
   assert.ok(sql.matchParams.includes("%=%' OR 1==1 --%"));
   assert.ok(![...sql.bean,...sql.base,...sql.match].join(' ').includes('OR 1=1'));
