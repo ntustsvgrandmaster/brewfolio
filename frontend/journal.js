@@ -109,11 +109,40 @@ function clearBeanFilter() {
   select.focus();
 }
 
+function syncTemperatureFilter() {
+  const value = document.getElementById('filter-hi').value;
+  for (const [id, option] of [['all', ''], ['hot', 'H'], ['iced', 'I']]) {
+    document.getElementById(`filter-hi-${id}`).checked = value === option;
+  }
+}
+
+function setTemperatureFilter(value) {
+  if (!['', 'H', 'I'].includes(value)) return;
+  document.getElementById('filter-hi').value = value;
+  applyFilters();
+}
+
+function toggleRecordFilters() {
+  const panel = document.getElementById('record-filter-panel');
+  const expanded = panel.classList.toggle('is-open');
+  document.getElementById('mobile-filter-toggle').setAttribute('aria-expanded', String(expanded));
+}
+
+function syncRecordFilterPresentation() {
+  const count = ['filter-bean', 'filter-roast', 'filter-hi'].filter(id => document.getElementById(id).value).length
+    + Number(document.getElementById('filter-starred-btn').classList.contains('on'));
+  document.getElementById('mobile-filter-count').textContent = count ? ` ${count}` : '';
+  document.getElementById('mobile-sort').value = currentSort;
+}
+
 function resetListFilters() {
   for (const id of ['filter-bean', 'filter-hi', 'filter-roast', 'filter-notes']) {
     document.getElementById(id).value = '';
   }
+  syncTemperatureFilter();
   document.getElementById('filter-starred-btn').classList.remove('on');
+  document.getElementById('filter-starred-btn').setAttribute('aria-pressed', 'false');
+  syncRecordFilterPresentation();
 }
 
 function showHome() {
@@ -151,19 +180,38 @@ function toggleStarFilter() {
 
 function setSort(key) {
   currentSort = key;
-  ['date-desc','date-asc','bean-az'].forEach(k => {
-    document.getElementById(`sort-${k}`)?.classList.toggle('active', k === key);
-  });
   applyFilters();
 }
 
+function toggleTableSort(field) {
+  if (field === 'date') setSort(currentSort === 'date-desc' ? 'date-asc' : 'date-desc');
+  if (field === 'bean') setSort(currentSort === 'bean-az' ? 'bean-za' : 'bean-az');
+}
+
+function renderSortHeader(field) {
+  const isDate = field === 'date';
+  const label = isDate ? '沖泡日期' : '咖啡豆';
+  const ascendingKey = isDate ? 'date-asc' : 'bean-az';
+  const descendingKey = isDate ? 'date-desc' : 'bean-za';
+  const active = currentSort === ascendingKey || currentSort === descendingKey;
+  const ascending = currentSort === ascendingKey;
+  const currentDirection = isDate ? (ascending ? '舊到新' : '新到舊') : (ascending ? '字典順序' : '反向字典順序');
+  const nextDirection = isDate ? (ascending ? '新到舊' : '舊到新') : (ascending ? '反向字典順序' : '字典順序');
+  const title = active ? `依${label}排序：${currentDirection}（點擊切換為${nextDirection}）`
+    : `依${label}排序（點擊使用${isDate ? '新到舊' : '字典順序'}）`;
+  return `<th role="columnheader" class="${active ? 'is-sorted' : ''}" aria-sort="${active ? (ascending ? 'ascending' : 'descending') : 'none'}"><button type="button" class="table-sort${active ? ' active' : ''}" onclick="toggleTableSort('${field}')" title="${title}">${label}<span class="sort-arrow${active ? '' : ' sort-arrow--inactive'}" aria-hidden="true">${active ? (ascending ? '↑' : '↓') : '⇅'}</span></button></th>`;
+}
+
 function applyFilters() {
+  syncTemperatureFilter();
   const filterBean    = document.getElementById('filter-bean')?.value    || '';
   const filterHI      = document.getElementById('filter-hi')?.value      || '';
   const filterRoast   = document.getElementById('filter-roast')?.value   || '';
   const filterStarred = document.getElementById('filter-starred-btn')?.classList.contains('on');
+  document.getElementById('filter-starred-btn').setAttribute('aria-pressed', String(Boolean(filterStarred)));
   const filterNotes   = (document.getElementById('filter-notes')?.value  || '').trim().toLowerCase();
   document.getElementById('clear-bean-filter').hidden = !filterBean;
+  syncRecordFilterPresentation();
 
   let list = allBrews.filter(b => {
     if (filterBean    && b.beans_display !== filterBean)               return false;
@@ -179,6 +227,7 @@ function applyFilters() {
     if (currentSort === 'date-desc') return new Date(b.brewed_at) - new Date(a.brewed_at);
     if (currentSort === 'date-asc')  return new Date(a.brewed_at) - new Date(b.brewed_at);
     if (currentSort === 'bean-az')   return (a.beans_display||'').localeCompare(b.beans_display||'', 'zh-TW');
+    if (currentSort === 'bean-za')   return (b.beans_display||'').localeCompare(a.beans_display||'', 'zh-TW');
     return 0;
   });
 
@@ -199,16 +248,18 @@ function applyFilters() {
     return;
   }
   contentEl.innerHTML = `
-    <table class="brew-table">
-      <thead><tr><th>ID</th><th>沖泡日期</th><th>咖啡豆</th><th style="width:28px"></th><th></th></tr></thead>
-      <tbody>
+    <table class="brew-table" role="table">
+      <thead role="rowgroup"><tr role="row"><th class="th-star" role="columnheader" title="標註"><span aria-hidden="true">★</span><span class="visually-hidden">標註</span></th><th role="columnheader">ID</th>
+        ${renderSortHeader('date')}
+        ${renderSortHeader('bean')}
+        </tr></thead>
+      <tbody role="rowgroup">
         ${list.map(b => `
-          <tr onclick="loadDetail(${b.id})">
-            <td><span class="brew-id">#${b.id}</span></td>
-            <td><span class="brew-date">${formatDate(b.brewed_at)}</span></td>
-            <td><span class="brew-beans">${escAttr(b.beans_display || '-')}</span></td>
-            <td class="td-star"><span class="star-icon${b.starred ? ' filled' : ''}">${b.starred ? '★' : ''}</span></td>
-            <td><span class="arrow-hint">詳細 →</span></td>
+          <tr role="row" onclick="loadDetail(${b.id})">
+            <td class="td-star" role="cell"><span class="star-icon${b.starred ? ' filled' : ''}"${b.starred ? ' title="已標註"' : ''}>${b.starred ? '★' : ''}</span></td>
+            <td class="td-id" role="cell"><span class="brew-id">#${b.id}</span></td>
+            <td class="td-date" role="cell"><span class="brew-date">${formatDate(b.brewed_at)}</span></td>
+            <td class="td-beans" role="cell"><span class="brew-beans">${escAttr(b.beans_display || '-')}</span></td>
           </tr>`).join('')}
       </tbody>
     </table>`;
@@ -249,16 +300,25 @@ function renderDetail(b) {
     ? allBrews.filter(brew => brew.beans_display === b.beans_display).length
     : 0;
 
+  const title = b.beans_display || b.beans_name || '未知豆款';
+  const titleMatch = /^(.*?)(\S+)(\s*)$/s.exec(title);
+  let titlePrefix = titleMatch ? titleMatch[1] : '';
+  let titleTail = titleMatch ? titleMatch[2] + titleMatch[3] : title;
+  // Keep normal final words with the star; let exceptionally long words wrap.
+  const tailSegments = [...new Intl.Segmenter('zh-Hant', { granularity: 'grapheme' }).segment(titleTail)];
+  if (tailSegments.length > 8) {
+    const tailStart = tailSegments.at(-1).index;
+    titlePrefix += titleTail.slice(0, tailStart);
+    titleTail = titleTail.slice(tailStart);
+  }
+
   document.getElementById('detail-content').innerHTML = `
     <div class="detail-header">
       <div class="detail-header-row">
-        <div style="display:flex;align-items:center;gap:0">
-          <div class="detail-beans">${escAttr(b.beans_display || b.beans_name || '未知豆款')}</div>
-          <button class="detail-star-btn${b.starred ? ' filled' : ''}"
+        <div class="detail-beans">${escAttr(titlePrefix)}<span class="detail-title-tail">${escAttr(titleTail)}<button class="detail-star-btn${b.starred ? ' filled' : ''}"
                   id="detail-star-btn"
                   onclick="toggleStarred(${b.id}, this)"
-                  title="${b.starred ? '移除標注' : '標注為佳作'}">★</button>
-        </div>
+                  title="${b.starred ? '移除標注' : '標注為佳作'}">★</button></span></div>
         <button class="delete-btn" onclick="openDeleteModal(currentBrew.id, currentBrew.beans_display || currentBrew.beans_name || '')">刪除紀錄</button>
       </div>
       <div class="detail-meta">

@@ -21,6 +21,10 @@
     --hover: #ede5d4;
     --danger: #c0392b;
     --danger-bg: #fff0ee;
+    --report-label-size: 12px;
+    --report-label-spacing: 0.08em;
+    --report-label-color: var(--ink-light);
+    --surface-header: #e9e2d8;
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -102,29 +106,64 @@
     padding-bottom: 8px;
     border-bottom: 1px solid var(--rule);
   }
-  .brew-table { width: 100%; border-collapse: collapse; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+  /* Records geometry tokens.
+   * Minimum single-row width: 240 + 220 + 150 + 216 + 132 + (4 * 16) = 1122px.
+   * The wide breakpoint is 1140px, with 18px of breathing room.
+   * Update --records-breakpoint-wide AND the matching @container condition
+   * whenever controls or gaps change. CSS var() is not valid in size-query conditions.
+   */
+  :root {
+    --records-max-width: 1200px;
+    --records-gutter: 24px;
+    --records-gutter-narrow: 16px;
+    --records-breakpoint-wide: 1140px;
+    --records-breakpoint-medium: 640px;
+  }
+  .container:has(#view-list.active) {
+    max-width: var(--records-max-width); margin-inline: auto; padding-inline: 0;
+    container: records-frame / inline-size;
+  }
+  /* The query measures this element's CONTENT box, excluding its side padding. */
+  .records-shell { container: records / inline-size; padding-inline: var(--records-gutter); }
+  .records-layout {
+    --layout-gap: 16px; --label-gap: 6px;
+    --width-bean: 220px; --width-roast: 150px; --width-temperature: 216px; --width-starred: 132px;
+    --search-min: 240px; --record-star: 48px; --record-id: 88px; --record-date: 208px;
+    --record-columns: var(--record-star) var(--record-id) var(--record-date) minmax(0, 1fr);
+    --cell-pad-x: 12px; --cell-pad-y: 14px; --header-pad-y: 8px;
+    --row-min-height: 52px; --card-star: 16px; --card-gap: 8px;
+    --control-height: 34px; --control-radius: 3px; --control-font: 13px;
+    --control-border: 1px solid var(--rule); --segment-padding: 0 10px;
+    --filter-toggle-width: 88px; --color-dot: 8px; --arrow-width: 1.25em; --focus-width: 2px;
+    min-width: 0;
+  }
+  .brew-table { display: block; width: 100%; border-collapse: collapse; }
+  .brew-table thead, .brew-table tbody { display: block; }
+  .brew-table tr { display: grid; grid-template-columns: var(--record-columns); align-items: stretch; }
   .brew-table th {
-    text-align: left;
-    font-size: 0.65rem;
-    letter-spacing: 0.15em;
-    text-transform: uppercase;
-    color: var(--ink-faint);
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--rule);
-    font-weight: 500;
+    min-width: 0; text-align: left; font-size: var(--report-label-size);
+    letter-spacing: var(--report-label-spacing); color: var(--report-label-color);
+    padding: var(--header-pad-y) var(--cell-pad-x); font-weight: 500;
+    background: var(--surface-header); border-block: 1px solid var(--rule);
   }
   .brew-table td {
-    padding: 14px 12px;
-    border-bottom: 1px solid var(--rule);
-    font-size: 0.85rem;
-    vertical-align: middle;
+    min-width: 0; display: flex; align-items: center;
+    padding: var(--cell-pad-y) var(--cell-pad-x); border-bottom: 1px solid var(--rule);
+    font-size: 0.85rem; overflow-wrap: anywhere;
   }
-  .brew-table tr:hover td { background: var(--hover); cursor: pointer; }
-  .brew-id { color: var(--ink-faint); font-size: 0.75rem; font-style: italic; }
-  .brew-date { color: var(--ink-light); white-space: nowrap; }
-  .brew-beans { font-family: 'Libre Baskerville', serif; font-weight: 700; }
-  .arrow-hint { color: var(--accent); font-size: 0.75rem; opacity: 0; transition: opacity 0.15s; }
-  .brew-table tr:hover .arrow-hint { opacity: 1; }
+  .brew-table tbody tr { min-height: var(--row-min-height); cursor: pointer; }
+  .brew-table tbody tr:hover td { background: var(--hover); }
+  .brew-id { color: var(--ink-faint); font-size: 0.75rem; font-style: italic; font-variant-numeric: tabular-nums; }
+  .brew-date { color: var(--ink-light); font-variant-numeric: tabular-nums; }
+  .brew-beans {
+    font-family: 'Libre Baskerville', serif; font-weight: 700; line-height: 1.5;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    overflow: hidden; overflow-wrap: anywhere; min-width: 0;
+  }
+  .brew-table .td-star, .brew-table .th-star { justify-content: center; text-align: center; padding-inline: 0; }
+  .brew-table .td-star .star-icon { font-size: var(--card-star); }
+  .brew-table .th-star { color: var(--ink-faint); }
   .empty-state {
     text-align: center; padding: 60px 0;
     color: var(--ink-faint); font-size: 0.8rem; letter-spacing: 0.1em;
@@ -148,12 +187,20 @@
 
   /* ── Detail header ── */
   .detail-header { margin-bottom: 28px; }
-  .detail-header-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .detail-header-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 12px; }
+  .detail-header-row > .delete-btn { align-self: start; justify-self: end; }
   .detail-beans {
     font-family: 'Libre Baskerville', serif;
     font-size: 2rem; font-weight: 700; line-height: 1.1;
+    min-width: 0; text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere;
   }
-  .detail-meta { display: flex; gap: 16px; margin-top: 8px; align-items: center; }
+  .detail-title-tail { white-space: nowrap; }
+  @media (max-width: 640px) {
+    .detail-header-row { grid-template-columns: minmax(0, 1fr); }
+    .detail-header-row > .delete-btn { grid-column: 1; grid-row: 1; }
+    .detail-beans { grid-column: 1; grid-row: 2; }
+  }
+  .detail-meta { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 12px; align-items: center; }
   .detail-date { font-size: 0.75rem; color: var(--ink-faint); letter-spacing: 0.08em; }
   .hi-badge {
     font-size: 0.65rem; letter-spacing: 0.15em; text-transform: uppercase;
@@ -543,7 +590,7 @@
     font-size: 0.62rem; letter-spacing: 0.12em; text-transform: uppercase;
     background: var(--ink); color: var(--bg);
     border: none; padding: 4px 12px; cursor: pointer; margin-left: 10px;
-    vertical-align: middle;
+    vertical-align: 0.02em;
   }
 
   /* ── Textarea ── */
@@ -573,105 +620,135 @@
 
   /* ── Filter / Sort bar ── */
   .list-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    align-items: center;
-    margin-bottom: 16px;
-    padding-bottom: 14px;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end; gap: var(--layout-gap); padding-block: 2px var(--layout-gap);
     border-bottom: 1px solid var(--rule);
   }
-  .toolbar-group {
-    display: flex;
-    align-items: center;
-    gap: 6px;
+  .list-toolbar .toolbar-group { display: flex; flex-direction: column; align-items: stretch; gap: var(--label-gap); min-width: 0; }
+  .toolbar-group--search { grid-column: 1 / -1; }
+  .toolbar-options { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: end; gap: var(--layout-gap); }
+  .toolbar-group--bean { width: var(--width-bean); }
+  .toolbar-group--roast { width: var(--width-roast); }
+  .toolbar-group--temperature { width: var(--width-temperature); }
+  .toolbar-group--starred { width: var(--width-starred); }
+  .list-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--layout-gap); margin-bottom: var(--layout-gap); padding-bottom: var(--card-gap); border-bottom: 1px solid var(--rule); }
+  .list-heading .section-label { margin: 0; padding: 0; border: 0; }
+  .list-heading .list-count { min-width: 12ch; margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .list-toolbar .toolbar-label {
+    color: var(--ink-faint); font-size: 11px; line-height: 18px;
+    letter-spacing: var(--report-label-spacing); white-space: nowrap;
   }
-  .toolbar-label {
-    font-size: 0.6rem;
-    letter-spacing: 0.15em;
-    text-transform: uppercase;
-    color: var(--ink-faint);
-    white-space: nowrap;
+  .list-toolbar .toolbar-select, .mobile-filter-toggle {
+    box-sizing: border-box; height: var(--control-height); min-width: 0; width: 100%;
+    margin: 0; padding: 0 8px; border: var(--control-border);
+    border-radius: var(--control-radius); background: transparent; color: var(--ink-light);
+    font-family: 'IBM Plex Mono', monospace; font-size: var(--control-font);
+    font-weight: 400; letter-spacing: normal; line-height: normal;
   }
-  .toolbar-select {
-    font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.78rem;
-    background: var(--bg);
-    border: 1px solid var(--rule);
-    color: var(--ink);
-    padding: 5px 8px;
-    outline: none;
-    transition: border-color 0.15s;
-    min-width: 80px;
+  .mobile-filter-toggle { display: none; width: var(--filter-toggle-width); white-space: nowrap; cursor: pointer; }
+  .toolbar-options .toolbar-group--sort { display: none; }
+  .list-toolbar select { cursor: pointer; }
+  .list-toolbar .toolbar-select:focus-visible, .table-sort:focus-visible, .mobile-filter-toggle:focus-visible {
+    outline: var(--focus-width) solid var(--accent); outline-offset: 2px;
   }
-  select.toolbar-select { cursor: pointer; }
-  .toolbar-select:focus { border-color: var(--accent); }
-  #filter-bean { max-width: min(56vw, 22rem); }
-  .clear-filter-btn {
-    display: grid; place-items: center;
-    flex: 0 0 23px; width: 23px; height: 23px;
-    padding: 0; border-radius: 50%;
-    border: 1px solid var(--rule); background: none;
-    color: var(--ink-light); font: inherit; line-height: 1; cursor: pointer;
+  .table-sort {
+    display: inline-flex; align-items: baseline; gap: var(--label-gap); padding: 0;
+    border: 0; background: transparent; color: inherit; font: inherit;
+    letter-spacing: inherit; cursor: pointer; white-space: nowrap;
   }
-  .clear-filter-btn[hidden] { display: none; }
-  .clear-filter-btn:hover { border-color: var(--accent); color: var(--accent); }
-  .toolbar-divider {
-    width: 1px; height: 20px;
-    background: var(--rule);
-    margin: 0 2px;
+  .table-sort.active { color: var(--ink); }
+  .brew-table th.is-sorted { box-shadow: inset 0 -2px 0 var(--ink-light); }
+  .sort-arrow { display: inline-block; width: var(--arrow-width); text-align: center; flex: 0 0 var(--arrow-width); opacity: 1; }
+  .sort-arrow--inactive { opacity: 0.4; }
+  .table-sort:hover { color: var(--ink); }
+  .table-sort:hover .sort-arrow--inactive { opacity: 0.7; }
+  .bean-filter-control { position: relative; min-width: 0; }
+  .list-toolbar #filter-bean { max-width: none; padding-right: 50px; text-overflow: ellipsis; }
+  .list-toolbar .clear-filter-btn {
+    position: absolute; top: 5px; right: 24px; display: grid; place-items: center;
+    width: 24px; height: 24px; padding: 0; border: 1px solid var(--rule);
+    border-radius: var(--control-radius); background: var(--bg);
+    color: var(--ink-light); font: inherit; cursor: pointer;
   }
-  .sort-btn {
-    font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.68rem;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    background: none;
-    border: 1px solid var(--rule);
-    color: var(--ink-faint);
-    padding: 5px 10px;
-    cursor: pointer;
-    transition: all 0.15s;
-    white-space: nowrap;
+  .list-toolbar .clear-filter-btn[hidden] { display: none; }
+  .temperature-segments {
+    box-sizing: border-box; display: flex; height: var(--control-height); padding: 0;
+    border: var(--control-border); border-radius: var(--control-radius); overflow: hidden;
   }
-  .sort-btn.active {
-    background: var(--ink);
-    color: var(--bg);
-    border-color: var(--ink);
+  .list-toolbar .temperature-segment {
+    position: relative; display: block; flex: 0 0 calc(100% / 3); min-width: 0; box-sizing: border-box;
+    margin: 0; padding: 0; cursor: pointer;
   }
-  .sort-btn:hover:not(.active) { border-color: var(--accent); color: var(--accent); }
+  .temperature-segment + .temperature-segment { border-left: 1px solid var(--rule); }
+  .list-toolbar .temperature-segment input {
+    position: absolute; width: 1px; height: 1px; opacity: 0; margin: 0; padding: 0;
+  }
+  .list-toolbar .temperature-segment span {
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    height: 100%; min-height: 0; min-width: 0; padding: var(--segment-padding);
+    color: var(--ink-light); background: transparent;
+    font: 400 var(--control-font) 'IBM Plex Mono', monospace;
+    letter-spacing: normal; white-space: nowrap;
+  }
+  #filter-hi-hot + span::before, #filter-hi-iced + span::before {
+    content: ''; display: block; width: var(--color-dot); height: var(--color-dot); flex: 0 0 var(--color-dot); border-radius: 50%;
+  }
+  #filter-hi-hot + span::before { background: #B5654A; }
+  #filter-hi-iced + span::before { background: #6C8CA3; }
+  .temperature-segment:hover span { background: var(--hover); }
+  .temperature-segment input:checked + span { background: var(--ink); color: var(--bg); }
+  .temperature-segment input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -3px; }
+  .star-filter-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    box-sizing: border-box; width: 100%; height: var(--control-height);
+    padding: var(--segment-padding); border: var(--control-border);
+    border-radius: var(--control-radius); background: transparent; color: var(--ink-light);
+    font: 400 var(--control-font) 'IBM Plex Mono', monospace;
+    letter-spacing: normal; white-space: nowrap; cursor: pointer;
+  }
+  .star-filter-btn .filter-star { color: var(--accent-light); }
+  .star-filter-btn.on { background: var(--ink); color: var(--bg); }
+  .star-filter-btn:hover:not(.on) { background: var(--hover); }
+  .star-filter-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* Gutter query uses the OUTER frame, so changing padding cannot cause a query loop.
+   * 688px = medium content threshold 640px + two regular gutters of 24px.
+   */
+  @container records-frame (width < 688px) {
+    .records-shell { --records-gutter: var(--records-gutter-narrow); }
+  }
+  /* --records-breakpoint-wide: 1140px (see the width sum next to the tokens). */
+  @container records (width >= 1140px) {
+    .list-toolbar { grid-template-columns: minmax(var(--search-min), 1fr) var(--width-bean) var(--width-roast) var(--width-temperature) var(--width-starred); }
+    .toolbar-options { display: contents; }
+    .toolbar-options .toolbar-group--sort { display: none; }
+    .toolbar-group--search { grid-column: auto; }
+  }
+  /* --records-breakpoint-medium: 640px. Middle layout is the default. */
+  @container records (width < 640px) {
+    .toolbar-group--search { grid-column: 1; }
+    .mobile-filter-toggle { display: block; }
+    .toolbar-options { display: none; }
+    .toolbar-options.is-open { display: grid; grid-template-columns: minmax(0, 1fr); }
+    .toolbar-options .toolbar-group, .toolbar-options .temperature-segments { width: 100%; }
+    .toolbar-options .toolbar-group--sort { display: flex; }
+    .brew-table thead { display: none; }
+    .brew-table tbody { display: grid; gap: var(--card-gap); }
+    .brew-table tbody tr {
+      grid-template-columns: var(--card-star) minmax(0, 1fr) auto;
+      grid-template-areas: 'star date id' 'bean bean bean'; gap: var(--card-gap);
+      padding-block: var(--cell-pad-y); border-bottom: 1px solid var(--rule);
+    }
+    .brew-table td { padding: 0; border: 0; }
+    .brew-table .td-star { grid-area: star; }
+    .brew-table .td-id { grid-area: id; justify-content: end; }
+    .brew-table .td-date { grid-area: date; font-size: 12px; }
+    .brew-table .td-beans { grid-area: bean; }
+    .brew-table .brew-id { font-size: 11px; }
+    .brew-table .brew-beans { -webkit-line-clamp: 3; }
+    .brew-table tbody tr:not(:has(.star-icon.filled)) { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'date id' 'bean bean'; }
+    .brew-table tbody tr:not(:has(.star-icon.filled)) .td-star { display: none; }
+  }
 
-  /* ── Star toggle switch ── */
-  .star-switch-wrap {
-    display: flex; align-items: center; gap: 7px;
-  }
-  .star-switch-label {
-    font-size: 0.6rem; letter-spacing: 0.15em; text-transform: uppercase;
-    color: var(--ink-faint); white-space: nowrap; user-select: none;
-    cursor: pointer;
-  }
-  .star-switch {
-    position: relative; width: 36px; height: 20px;
-    background: var(--rule); border: 1px solid var(--rule);
-    border-radius: 10px;
-    cursor: pointer; transition: background 0.2s, border-color 0.2s;
-    flex-shrink: 0;
-  }
-  .star-switch::after {
-    content: '';
-    position: absolute; top: 3px; left: 3px;
-    width: 12px; height: 12px;
-    border-radius: 50%;
-    background: var(--ink-faint);
-    transition: transform 0.2s, background 0.2s;
-  }
-  .star-switch.on {
-    background: var(--accent); border-color: var(--accent);
-  }
-  .star-switch.on::after {
-    transform: translateX(16px);
-    background: #fff;
-  }
   .list-count {
     margin-left: auto;
     font-size: 0.65rem;
@@ -688,15 +765,14 @@
   }
   .star-icon.filled { color: var(--accent); }
   /* list 欄位：固定寬，純顯示 */
-  .brew-table td.td-star { width: 28px; text-align: center; padding: 14px 4px; }
   /* detail 頁：可點擊 */
   .detail-star-btn {
     background: none; border: none; cursor: pointer;
-    font-size: 1.5rem; line-height: 1;
+    display: inline-block; font-size: 0.75em; line-height: 1;
     color: var(--score-empty);
-    padding: 0 0 0 10px;
+    padding: 0; margin-left: 0.3em;
     transition: color 0.15s, transform 0.12s;
-    vertical-align: middle;
+    vertical-align: 0.02em;
   }
   .detail-star-btn.filled { color: var(--accent); }
   .detail-star-btn:hover { transform: scale(1.2); }
@@ -837,57 +913,73 @@
 <div class="container" id="journal-content">
 
   <!-- LIST VIEW -->
-  <div id="view-list" class="view active">
+  <div id="view-list" class="view active records-shell">
+    <div class="records-layout">
     <div id="list-error"></div>
-    <p class="section-label">所有紀錄</p>
-
-    <!-- Filter / Sort toolbar -->
-    <div class="list-toolbar">
-      <div class="toolbar-group" style="flex:1 1 200px">
-        <span class="toolbar-label">備註搜尋</span>
-        <input type="text" class="toolbar-select" id="filter-notes" oninput="applyFilters()"
-               placeholder="關鍵字…" style="flex:1;min-width:120px">
-      </div>
-      <div class="toolbar-divider"></div>
-      <div class="toolbar-group">
-        <label class="toolbar-label" for="filter-bean">豆款</label>
-        <select class="toolbar-select" id="filter-bean" onchange="applyFilters()">
-          <option value="">全部</option>
-        </select>
-        <button type="button" class="clear-filter-btn" id="clear-bean-filter"
-                aria-label="清除豆款篩選" title="清除豆款篩選" onclick="clearBeanFilter()" hidden>×</button>
-      </div>
-      <div class="toolbar-group">
-        <span class="toolbar-label">H / I</span>
-        <select class="toolbar-select" id="filter-hi" onchange="applyFilters()">
-          <option value="">全部</option>
-          <option value="H">Hot</option>
-          <option value="I">Iced</option>
-        </select>
-      </div>
-      <div class="toolbar-group">
-        <span class="toolbar-label">烘焙度</span>
-        <select class="toolbar-select" id="filter-roast" onchange="applyFilters()">
-          <option value="">全部</option>
-        </select>
-      </div>
-      <div class="toolbar-group">
-        <div class="star-switch-wrap">
-          <div class="star-switch" id="filter-starred-btn" onclick="toggleStarFilter()"></div>
-          <span class="star-switch-label" onclick="toggleStarFilter()">★ 只看標注</span>
-        </div>
-      </div>
-      <div class="toolbar-divider"></div>
-      <div class="toolbar-group">
-        <span class="toolbar-label">排序</span>
-        <button class="sort-btn active" id="sort-date-desc" onclick="setSort('date-desc')">日期 ↓</button>
-        <button class="sort-btn" id="sort-date-asc"  onclick="setSort('date-asc')">日期 ↑</button>
-        <button class="sort-btn" id="sort-bean-az"   onclick="setSort('bean-az')">豆名</button>
-      </div>
+    <div class="list-heading">
+      <p class="section-label">所有紀錄</p>
       <span class="list-count" id="list-count"></span>
     </div>
 
+    <!-- Filter / Sort toolbar -->
+    <div class="list-toolbar">
+        <div class="toolbar-group toolbar-group--search">
+          <label class="toolbar-label" for="filter-notes">備註搜尋</label>
+          <input type="text" class="toolbar-select" id="filter-notes" oninput="applyFilters()" placeholder="關鍵字…">
+        </div>
+        <button type="button" class="mobile-filter-toggle" id="mobile-filter-toggle" aria-controls="record-filter-panel" aria-expanded="false" onclick="toggleRecordFilters()">篩選<span id="mobile-filter-count"></span></button>
+        <div class="toolbar-options" id="record-filter-panel">
+        <div class="toolbar-group toolbar-group--bean">
+          <label class="toolbar-label" for="filter-bean">豆款</label>
+          <div class="bean-filter-control">
+            <select class="toolbar-select" id="filter-bean" onchange="applyFilters()">
+              <option value="">全部</option>
+            </select>
+            <button type="button" class="clear-filter-btn" id="clear-bean-filter" aria-label="清除豆款篩選" title="清除豆款篩選" onclick="clearBeanFilter()" hidden>×</button>
+          </div>
+        </div>
+        <div class="toolbar-group toolbar-group--roast">
+          <label class="toolbar-label" for="filter-roast">烘焙度</label>
+          <select class="toolbar-select" id="filter-roast" onchange="applyFilters()">
+            <option value="">全部</option>
+          </select>
+        </div>
+        <div class="toolbar-group toolbar-group--temperature">
+          <span class="toolbar-label" id="temperature-filter-label">溫度</span>
+          <input type="hidden" id="filter-hi" value="">
+          <div class="temperature-segments" role="group" aria-labelledby="temperature-filter-label">
+            <label class="temperature-segment">
+              <input type="radio" name="temperature-filter" id="filter-hi-all" value="" onchange="setTemperatureFilter(this.value)" checked>
+              <span>全部</span>
+            </label>
+            <label class="temperature-segment">
+              <input type="radio" name="temperature-filter" id="filter-hi-hot" value="H" onchange="setTemperatureFilter(this.value)">
+              <span>Hot</span>
+            </label>
+            <label class="temperature-segment">
+              <input type="radio" name="temperature-filter" id="filter-hi-iced" value="I" onchange="setTemperatureFilter(this.value)">
+              <span>Iced</span>
+            </label>
+          </div>
+        </div>
+        <div class="toolbar-group toolbar-group--starred">
+          <label class="toolbar-label" for="filter-starred-btn">標註</label>
+          <button type="button" class="star-filter-btn" id="filter-starred-btn" aria-pressed="false" onclick="toggleStarFilter()"><span class="filter-star" aria-hidden="true">★</span>只看標註</button>
+        </div>
+        <div class="toolbar-group toolbar-group--sort">
+          <label class="toolbar-label" for="mobile-sort">排序</label>
+          <select class="toolbar-select" id="mobile-sort" onchange="setSort(this.value)">
+            <option value="date-desc">日期（新到舊）</option>
+            <option value="date-asc">日期（舊到新）</option>
+            <option value="bean-az">咖啡豆（A→Z）</option>
+            <option value="bean-za">咖啡豆（Z→A）</option>
+          </select>
+        </div>
+        </div>
+    </div>
+
     <div id="list-content"><div class="loading">Loading...</div></div>
+    </div>
   </div>
 
   <!-- DETAIL VIEW -->

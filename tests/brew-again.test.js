@@ -10,6 +10,7 @@ function frontend() {
     if (!nodes.has(id)) {
       const classes = new Set();
       nodes.set(id, {
+        attributes: {}, setAttribute(name, value) { this.attributes[name] = String(value); }, getAttribute(name) { return this.attributes[name]; },
         value: '', hidden: false, textContent: '', disabled: false, isConnected: true, children: [], style: {}, focus() {},
         replaceChildren() { this.children = []; }, appendChild(node) { this.children.push(node); },
         classList: {
@@ -198,8 +199,8 @@ test('點擊咖啡日誌會回到無篩選、日期由新到舊的首頁', async
   for (const id of Object.keys(filters)) assert.equal(f.get(id).value, '');
   assert.ok(!f.get('filter-starred-btn').classList.contains('on'));
   assert.equal(f.get('clear-bean-filter').hidden, true);
-  assert.ok(f.get('sort-date-desc').classList.contains('active'));
-  assert.ok(!f.get('sort-date-asc').classList.contains('active'));
+  assert.equal(f.run('currentSort'), 'date-desc');
+  assert.match(f.get('list-content').innerHTML, /aria-sort="descending"/);
   assert.match(f.get('list-content').innerHTML, /loadDetail\(43\)[\s\S]*loadDetail\(42\)/);
 });
 
@@ -551,4 +552,137 @@ test('詳情處理法與烘焙度的 HTML 維持跳脫文字，缺值顯示破�
   f.run('renderDetail({ id: 42, process: null, roast_level: null })');
   assert.match(f.get('detail-content').innerHTML, /處理法<\/span><span class="param-value"><span[^>]*>—/);
   assert.match(f.get('detail-content').innerHTML, /烘焙度<\/span><span class="param-value"><span[^>]*>—/);
+});
+
+
+test('詳情標題將最後詞與收藏按鈕放在一起，長詞可換行且保留 HTML 跳脫', () => {
+  const f = frontend();
+  f.context.headerBrew = { id: 42, beans_display: '哥斯大黎加 音樂家系列 莫札特 葡萄乾式蜜處理 淺焙', starred: true };
+  f.run('renderDetail(headerBrew)');
+  let html = f.get('detail-content').innerHTML;
+  assert.match(html, /<span class="detail-title-tail">淺焙<button class="detail-star-btn filled"/);
+  assert.match(html, /onclick="toggleStarred\(42, this\)"/);
+  f.context.headerBrew.beans_display = 'abcdefghijklmnop';
+  f.run('renderDetail(headerBrew)');
+  html = f.get('detail-content').innerHTML;
+  assert.match(html, /abcdefghijklmno<span class="detail-title-tail">p<button/);
+  f.context.headerBrew.beans_display = '<img src=x onerror="alert(1)">';
+  f.run('renderDetail(headerBrew)');
+  assert.doesNotMatch(f.get('detail-content').innerHTML, /<img/);
+});
+
+
+test('溫度分段按鈕單次切換篩選，全部包含未記錄溫度並與重設同步', () => {
+  const f = frontend();
+  f.run("allBrews = [{id:1,H_I:'H'},{id:2,h_i:'I'},{id:3,H_I:null}]");
+  f.run("setTemperatureFilter('H')");
+  assert.equal(f.get('filter-hi').value, 'H');
+  assert.equal(f.get('filter-hi-hot').checked, true);
+  assert.equal(f.get('filter-hi-iced').checked, false);
+  assert.equal(f.get('list-count').textContent, '1 / 3 筆');
+  f.run("setTemperatureFilter('I')");
+  assert.equal(f.get('filter-hi-iced').checked, true);
+  assert.equal(f.get('filter-hi-hot').checked, false);
+  assert.equal(f.get('list-count').textContent, '1 / 3 筆');
+  f.run("setTemperatureFilter('')");
+  assert.equal(f.get('filter-hi-all').checked, true);
+  assert.equal(f.get('list-count').textContent, '共 3 筆');
+  f.run("setTemperatureFilter('H'); resetListFilters()");
+  assert.equal(f.get('filter-hi').value, '');
+  assert.equal(f.get('filter-hi-all').checked, true);
+  assert.equal(f.get('filter-hi-hot').checked, false);
+  f.run("setTemperatureFilter('invalid')");
+  assert.equal(f.get('filter-hi').value, '');
+});
+
+
+test('表頭切換日期與豆名升降冪，保留篩選並顯示排序狀態', () => {
+  const f = frontend();
+  f.run("allBrews = [{id:1,beans_display:'Alpha',H_I:'H',brewed_at:'2026-12-01'},{id:2,beans_display:'Beta',H_I:'H',brewed_at:'2026-12-02'},{id:3,beans_display:'Gamma',H_I:'I',brewed_at:'2026-12-03'}]; setTemperatureFilter('H')");
+  const order = () => [...f.get('list-content').innerHTML.matchAll(/loadDetail\((\d+)\)/g)].map(m => Number(m[1]));
+  assert.deepEqual(order(), [2,1]);
+  f.run("toggleTableSort('date')"); assert.deepEqual(order(), [1,2]);
+  assert.match(f.get('list-content').innerHTML, /aria-sort="ascending"/);
+  f.run("toggleTableSort('date')"); assert.deepEqual(order(), [2,1]);
+  f.run("toggleTableSort('bean')"); assert.deepEqual(order(), [1,2]);
+  f.run("toggleTableSort('bean')"); assert.deepEqual(order(), [2,1]);
+  assert.equal(f.get('filter-hi').value, 'H');
+  assert.equal(f.get('list-count').textContent, '2 / 3 筆');
+});
+
+
+test('排序呈現保留單一啟用欄位、雙向提示、方向語意與無障礙說明', () => {
+  const f = frontend();
+  f.run("allBrews = [{id:1,beans_display:'測試豆',brewed_at:'2026-12-01'}]; applyFilters()");
+  const check = title => {
+    const html = f.get('list-content').innerHTML;
+    assert.equal((html.match(/class="is-sorted"/g) || []).length, 1);
+    assert.equal((html.match(/sort-arrow--inactive/g) || []).length, 1);
+    assert.match(html, /<th role="columnheader">ID<\/th>/);
+    assert.ok(html.includes(title));
+    assert.match(html, /⇅/);
+  };
+  check('依沖泡日期排序：新到舊（點擊切換為舊到新）');
+  f.run("toggleTableSort('bean')");
+  check('依咖啡豆排序：字典順序（點擊切換為反向字典順序）');
+  assert.equal(f.run('currentSort'), 'bean-az');
+  f.run("toggleTableSort('bean')");
+  check('依咖啡豆排序：反向字典順序（點擊切換為字典順序）');
+  f.run("toggleTableSort('date')");
+  assert.equal(f.run('currentSort'), 'date-desc');
+  check('依沖泡日期排序：新到舊（點擊切換為舊到新）');
+});
+
+
+test('標註按鈕同步 aria-pressed、篩選與重設，列表星號位於 ID 左側', () => {
+  const f = frontend();
+  f.run("allBrews = [{id:90046,starred:1,beans_display:'已標註'},{id:44,starred:0,beans_display:'未標註'}]; applyFilters()");
+  assert.equal(f.get('filter-starred-btn').getAttribute('aria-pressed'), 'false');
+  let html = f.get('list-content').innerHTML;
+  assert.match(html, /<table class="brew-table" role="table">/);
+  assert.match(html, /<td class="td-star" role="cell"><span class="star-icon filled" title="已標註">★<\/span><\/td>\s*<td class="td-id" role="cell"><span class="brew-id">#90046/);
+  assert.match(html, /<td class="td-star" role="cell"><span class="star-icon"><\/span><\/td>\s*<td class="td-id" role="cell"><span class="brew-id">#44/);
+  f.run('toggleStarFilter()');
+  assert.equal(f.get('filter-starred-btn').getAttribute('aria-pressed'), 'true');
+  assert.equal(f.get('list-count').textContent, '1 / 2 筆');
+  assert.doesNotMatch(f.get('list-content').innerHTML, /loadDetail\(44\)/);
+  f.run('toggleStarFilter()');
+  assert.equal(f.get('filter-starred-btn').getAttribute('aria-pressed'), 'false');
+  assert.equal(f.get('list-count').textContent, '共 2 筆');
+  f.run('toggleStarFilter(); resetListFilters()');
+  assert.equal(f.get('filter-starred-btn').getAttribute('aria-pressed'), 'false');
+});
+
+
+test('窄版面板可展開收合，條件計數與桌機共用控制項且重設同步', () => {
+  const f = frontend();
+  f.run('applyFilters()');
+  assert.equal(f.get('mobile-filter-count').textContent, '');
+  f.run('toggleRecordFilters()');
+  assert.equal(f.get('mobile-filter-toggle').getAttribute('aria-expanded'), 'true');
+  assert.ok(f.get('record-filter-panel').classList.contains('is-open'));
+  f.get('filter-bean').value = '測試豆';
+  f.get('filter-roast').value = '淺焙';
+  f.run("setTemperatureFilter('I'); toggleStarFilter()");
+  assert.equal(f.get('mobile-filter-count').textContent, ' 4');
+  f.run('toggleRecordFilters()');
+  assert.equal(f.get('mobile-filter-toggle').getAttribute('aria-expanded'), 'false');
+  assert.equal(f.get('filter-hi').value, 'I');
+  f.run('resetListFilters()');
+  assert.equal(f.get('mobile-filter-count').textContent, '');
+});
+
+test('窄版排序與表頭共用狀態，排序與外露的搜尋不計入隱藏篩選條件', () => {
+  const f = frontend();
+  f.get('filter-notes').value = '花香';
+  f.run("setSort('bean-za')");
+  assert.equal(f.get('mobile-sort').value, 'bean-za');
+  assert.equal(f.get('mobile-filter-count').textContent, '');
+  f.run("toggleTableSort('date')");
+  assert.equal(f.get('mobile-sort').value, 'date-desc');
+  f.run("setSort('date-asc')");
+  assert.equal(f.run('currentSort'), 'date-asc');
+  f.run("setTemperatureFilter('H')");
+  assert.equal(f.get('mobile-sort').value, 'date-asc');
+  assert.equal(f.get('mobile-filter-count').textContent, ' 1');
 });
