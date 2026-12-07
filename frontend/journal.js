@@ -14,7 +14,7 @@ function brewRatioMarkup(brew) {
   const coffee = Number(brew.bean_weight), water = Number(brew.water_vol);
   const ratio = amount => `1:${Number((amount / coffee).toFixed(1))}`;
   return `<span>${ratio(water)}</span>${positive(brew.ice_vol)
-    ? `<small class="ratio-secondary">含冰 ${ratio(water + Number(brew.ice_vol))}</small>` : ''}`;
+    ? `<small class="ratio-secondary">總 ${ratio(water + Number(brew.ice_vol))}</small>` : ''}`;
 }
 function scoreDots(val) {
   if (!val) return '—';
@@ -286,16 +286,17 @@ function renderDetail(b) {
       <div class="param-group">
         <div class="param-group-title">配方</div>
         <div class="param-items">
-          <div class="param-item"><span class="param-label">豆量</span><span class="param-value">${fmt(b.bean_weight,' g')}</span></div>
-          <div class="param-item"><span class="param-label">總注水量</span><span class="param-value">${fmt(b.water_vol,' ml')}</span></div>
-          <div class="param-item"><span class="param-label">粉水比</span><span class="param-value brew-ratio" title="注水量 ÷ 豆量；含冰比例另加冰塊重量，以水 1 ml 約為 1 g 估算">${brewRatioMarkup(b)}</span></div>
+          <div class="param-item"><span class="param-label">豆量</span><span class="param-value param-numeric">${fmt(b.bean_weight,' g')}</span></div>
+          <div class="param-item"><span class="param-label">總注水量</span><span class="param-value param-numeric">${fmt(b.water_vol,' ml')}</span></div>
+          <div class="param-item param-item-ratio"><span class="param-label">粉水比</span><span class="param-value brew-ratio" title="注水量 ÷ 豆量；含冰比例另加冰塊重量，以水 1 ml 約為 1 g 估算">${brewRatioMarkup(b)}</span></div>
         </div>
       </div>
       <div class="param-group">
         <div class="param-group-title">條件與器具</div>
         <div class="param-items">
-          <div class="param-item"><span class="param-label">水溫</span><span class="param-value">${fmt(b.water_temp,' °C')}</span></div>
-          <div class="param-item"><span class="param-label">研磨度</span><span class="param-value">${fmt(b.grind)}</span></div>
+          <div class="param-item"><span class="param-label">水溫</span><span class="param-value param-numeric">${fmt(b.water_temp,' °C')}</span></div>
+          <div class="param-item"><span class="param-label">研磨度</span><span class="param-value param-numeric">${fmt(b.grind)}</span></div>
+          <div class="param-item"><span class="param-label">冰塊</span><span class="param-value param-numeric">${fmt(b.ice_vol,' g')}</span></div>
           <div class="param-item detail-dripper">
             <span class="param-label">濾杯</span>
             <span class="param-value" id="detail-dripper-label">${escAttr(brewDripperLabel(b))}</span>
@@ -310,7 +311,6 @@ function renderDetail(b) {
           </form>
             <div class="bean-edit-error" id="detail-dripper-error" role="status"></div>
           </div>
-          <div class="param-item"><span class="param-label">冰塊</span><span class="param-value">${fmt(b.ice_vol,' g')}</span></div>
         </div>
       </div>
     </div>

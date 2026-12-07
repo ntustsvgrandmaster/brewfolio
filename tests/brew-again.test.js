@@ -525,7 +525,7 @@ test('詳情由既有粉水量計算比例，含冰僅在冰量大於零時顯�
   assert.doesNotMatch(html, /class="ratio-secondary"/);
   html = render({ bean_weight: '15', water_vol: '200', ice_vol: '100' });
   assert.match(html, />1:13\.3<\/span>/);
-  assert.match(html, /含冰 1:20/);
+  assert.match(html, /總 1:20/);
   for (const ice_vol of [null, undefined, '', -1, 'invalid']) {
     assert.doesNotMatch(render({ ice_vol }), /class="ratio-secondary"/);
   }
