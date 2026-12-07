@@ -6,6 +6,16 @@ function fmt(val, unit = '') {
   if (val === null || val === undefined) return '<span style="color:var(--ink-faint)">—</span>';
   return `${escAttr(String(val))}<span class="param-unit">${escAttr(unit)}</span>`;
 }
+// Use recorded inputs; this is not beverage yield or extraction yield.
+function brewRatioMarkup(brew) {
+  const positive = value => value !== null && value !== undefined && String(value).trim() !== ''
+    && Number.isFinite(Number(value)) && Number(value) > 0;
+  if (!positive(brew.bean_weight) || !positive(brew.water_vol)) return fmt(null);
+  const coffee = Number(brew.bean_weight), water = Number(brew.water_vol);
+  const ratio = amount => `1:${Number((amount / coffee).toFixed(1))}`;
+  return `<span>${ratio(water)}</span>${positive(brew.ice_vol)
+    ? `<small class="ratio-secondary">含冰 ${ratio(water + Number(brew.ice_vol))}</small>` : ''}`;
+}
 function scoreDots(val) {
   if (!val) return '—';
   let dots = '';
@@ -266,18 +276,30 @@ function renderDetail(b) {
 
     <div class="detail-section accent-border">
       <div class="detail-section-title">沖煮參數</div>
-      <div class="params-grid">
-        <div><div class="param-label">處理法</div><div class="param-value">${escAttr(b.process) || '<span style=\"color:var(--ink-faint)\">—</span>'}</div></div>
-        <div><div class="param-label">烘焙度</div><div class="param-value">${escAttr(b.roast_level) || '<span style=\"color:var(--ink-faint)\">—</span>'}</div></div>
-        <div><div class="param-label">研磨度</div><div class="param-value">${fmt(b.grind)}</div></div>
-        <div><div class="param-label">豆量</div><div class="param-value">${fmt(b.bean_weight,' g')}</div></div>
-        <div><div class="param-label">總注水量</div><div class="param-value">${fmt(b.water_vol,' ml')}</div></div>
-        <div><div class="param-label">水溫</div><div class="param-value">${fmt(b.water_temp,' °C')}</div></div>
-        <div><div class="param-label">冰塊量</div><div class="param-value">${fmt(b.ice_vol,' g')}</div></div>
-        <div class="detail-dripper">
-          <div class="param-label">濾杯</div>
-          <div class="param-value" id="detail-dripper-label">${escAttr(brewDripperLabel(b))}</div>
-          <button type="button" class="notes-edit-btn" id="detail-dripper-edit" onclick="openBrewDripperEditor(this)">${b.dripper_id ? '更換濾杯' : '補記濾杯'}</button>
+      <div class="param-group">
+        <div class="param-group-title">豆子</div>
+        <div class="param-items">
+          <div class="param-item"><span class="param-label">處理法</span><span class="param-value">${escAttr(b.process) || fmt(null)}</span></div>
+          <div class="param-item"><span class="param-label">烘焙度</span><span class="param-value">${escAttr(b.roast_level) || fmt(null)}</span></div>
+        </div>
+      </div>
+      <div class="param-group">
+        <div class="param-group-title">配方</div>
+        <div class="param-items">
+          <div class="param-item"><span class="param-label">豆量</span><span class="param-value">${fmt(b.bean_weight,' g')}</span></div>
+          <div class="param-item"><span class="param-label">總注水量</span><span class="param-value">${fmt(b.water_vol,' ml')}</span></div>
+          <div class="param-item"><span class="param-label">粉水比</span><span class="param-value brew-ratio" title="注水量 ÷ 豆量；含冰比例另加冰塊重量，以水 1 ml 約為 1 g 估算">${brewRatioMarkup(b)}</span></div>
+        </div>
+      </div>
+      <div class="param-group">
+        <div class="param-group-title">條件與器具</div>
+        <div class="param-items">
+          <div class="param-item"><span class="param-label">水溫</span><span class="param-value">${fmt(b.water_temp,' °C')}</span></div>
+          <div class="param-item"><span class="param-label">研磨度</span><span class="param-value">${fmt(b.grind)}</span></div>
+          <div class="param-item detail-dripper">
+            <span class="param-label">濾杯</span>
+            <span class="param-value" id="detail-dripper-label">${escAttr(brewDripperLabel(b))}</span>
+            <button type="button" class="notes-edit-btn" id="detail-dripper-edit" onclick="openBrewDripperEditor(this)">${b.dripper_id ? '更換濾杯' : '補記濾杯'}</button>
           <form class="form-field" id="detail-dripper-form" onsubmit="saveBrewDripper(event)" hidden>
             <label for="detail-dripper-select">使用濾杯</label>
             <select id="detail-dripper-select"></select>
@@ -286,7 +308,9 @@ function renderDetail(b) {
               <button type="button" class="bean-edit-cancel-btn" onclick="closeBrewDripperEditor(this.form)">取消</button>
             </div>
           </form>
-          <div class="bean-edit-error" id="detail-dripper-error" role="status"></div>
+            <div class="bean-edit-error" id="detail-dripper-error" role="status"></div>
+          </div>
+          <div class="param-item"><span class="param-label">冰塊</span><span class="param-value">${fmt(b.ice_vol,' g')}</span></div>
         </div>
       </div>
     </div>

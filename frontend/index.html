@@ -64,7 +64,7 @@
   .header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .header-actions .manage-btn { background: var(--ink-light); }
   #detail-dripper-form[hidden], #dripper-cancel[hidden] { display: none; }
-  .detail-dripper { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
+  .detail-dripper { min-width: 0; overflow-wrap: anywhere; }
   #detail-dripper-form { max-width: 320px; }
   .add-btn {
     font-family: 'IBM Plex Mono', monospace;
@@ -178,15 +178,23 @@
     font-size: 0.62rem; letter-spacing: 0.2em; text-transform: uppercase;
     color: var(--ink-faint); margin-bottom: 16px;
   }
-  .params-grid {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 16px 24px;
-  }
-  /* 第一行：處理法 烘焙度 研磨度（佔前3欄）*/
-  /* 第二行：豆量 總注水量 水溫 冰塊量（從第1欄強制換行）*/
-  .params-grid > div:nth-child(4) {
-    grid-column: 1;
+  .param-group { display: grid; grid-template-columns: 6em minmax(0, 1fr); gap: 12px; padding: 14px 0; }
+  .param-group + .param-group { border-top: 1px dashed var(--rule); }
+  .param-group:last-child { padding-bottom: 0; }
+  .param-group-title { font-size: 0.75rem; color: var(--ink-light); padding-top: 3px; }
+  .param-items { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 20px; min-width: 0; }
+  .param-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; max-width: 100%; }
+  .param-item .param-label { margin-bottom: 0; }
+  .param-item .param-value { overflow-wrap: anywhere; min-width: 0; }
+  .brew-ratio { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .ratio-secondary { font-size: 0.72rem; font-weight: 400; color: var(--ink-light); }
+  .detail-dripper .notes-edit-btn { margin-top: 0; font-size: 0.65rem; padding: 2px 4px; }
+  .detail-dripper form { flex-basis: 100%; }
+  .detail-dripper .bean-edit-error:empty { display: none; }
+  @media (max-width: 600px) {
+    .param-group { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+    .param-group-title { font-weight: 500; }
+    .param-items { gap: 12px 16px; }
   }
   .param-label {
     font-size: 0.62rem; letter-spacing: 0.12em; text-transform: uppercase;

@@ -510,3 +510,45 @@ test('備註中的引號、HTML 與 javascript URL 維持文字，HTTP 連結用
   assert.ok(nodes.every(node=>['a','#text'].includes(node.tagName)));
   assert.equal(links[0].onclick,undefined);
 });
+
+
+test('詳情由既有粉水量計算比例，含冰僅在冰量大於零時顯示', () => {
+  const f = frontend();
+  const render = values => {
+    f.context.ratioBrew = { id: 42, bean_weight: 25, water_vol: 425, ice_vol: 0, ...values };
+    f.run('renderDetail(ratioBrew)');
+    return f.get('detail-content').innerHTML;
+  };
+  let html = render({});
+  assert.match(html, /粉水比/);
+  assert.match(html, />1:17<\/span>/);
+  assert.doesNotMatch(html, /class="ratio-secondary"/);
+  html = render({ bean_weight: '15', water_vol: '200', ice_vol: '100' });
+  assert.match(html, />1:13\.3<\/span>/);
+  assert.match(html, /含冰 1:20/);
+  for (const ice_vol of [null, undefined, '', -1, 'invalid']) {
+    assert.doesNotMatch(render({ ice_vol }), /class="ratio-secondary"/);
+  }
+  for (const invalid of [null, undefined, '', ' ', 0, -1, 'invalid', Infinity]) {
+    for (const key of ['bean_weight', 'water_vol']) {
+      f.context.ratioBrew = { bean_weight: 25, water_vol: 425, ice_vol: 100, [key]: invalid };
+      const ratio = f.run('brewRatioMarkup(ratioBrew)');
+      assert.doesNotMatch(ratio, /1:|NaN|Infinity/);
+      assert.match(ratio, /—/);
+    }
+  }
+});
+
+
+test('詳情處理法與烘焙度的 HTML 維持跳脫文字，缺值顯示破折號', () => {
+  const f = frontend();
+  f.context.unsafeBean = { id: 42, process: '<img src=x onerror="alert(1)">', roast_level: '<svg onload="alert(2)">' };
+  f.run('renderDetail(unsafeBean)');
+  const html = f.get('detail-content').innerHTML;
+  assert.doesNotMatch(html, /<img|<svg/);
+  assert.match(html, /&lt;img/);
+  assert.match(html, /&lt;svg/);
+  f.run('renderDetail({ id: 42, process: null, roast_level: null })');
+  assert.match(f.get('detail-content').innerHTML, /處理法<\/span><span class="param-value"><span[^>]*>—/);
+  assert.match(f.get('detail-content').innerHTML, /烘焙度<\/span><span class="param-value"><span[^>]*>—/);
+});
