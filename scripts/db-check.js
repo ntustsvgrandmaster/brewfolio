@@ -41,6 +41,15 @@ async function main() {
         process.exitCode = 1;
       }
     }
+    const [numbers] = await select('SELECT COUNT(*) AS invalid_count FROM brews WHERE display_number IS NULL OR display_number < 1');
+    const [counters] = await select(`SELECT COUNT(*) AS invalid_count FROM users u LEFT JOIN (
+      SELECT COALESCE(owner_id, 1) AS owner_id, MAX(display_number) AS last_number FROM brews GROUP BY COALESCE(owner_id, 1)
+    ) numbered ON numbered.owner_id = u.id
+    WHERE u.next_brew_number < 1 OR u.next_brew_number <= COALESCE(numbered.last_number, 0)`);
+    if (Number(numbers.invalid_count) || Number(counters.invalid_count)) {
+      console.error(JSON.stringify({ brew_number_integrity: false, invalid_brews: Number(numbers.invalid_count), invalid_counters: Number(counters.invalid_count) }));
+      process.exitCode = 1;
+    }
     console.log(JSON.stringify({ tables_checked: tables.length, read_only_check: true, ok: !process.exitCode }));
   } catch (error) {
     // Avoid logging driver errors/config objects that may contain credentials.

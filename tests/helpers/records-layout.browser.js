@@ -2,9 +2,9 @@
   document.getElementById('login-screen').hidden = true;
   document.getElementById('app-shell').hidden = false;
   allBrews = [
-    { id: 90046, beans_display: '哥斯大黎加 音樂家系列 莫札特 葡萄乾式蜜處理 淺焙 '.repeat(5), H_I:'H', brewed_at:'2026-12-07T09:00:00Z', starred:1, notes:'花香' },
-    { id: 44, beans_display:'測試豆 淺焙', H_I:'I', brewed_at:'2026-12-06T09:00:00Z', notes:'花香' },
-    { id: 45, beans_display:'另一款豆', H_I:'H', brewed_at:'2026-12-05T09:00:00Z' }
+    { id: 90046, display_number:1, beans_display: '哥斯大黎加 音樂家系列 莫札特 葡萄乾式蜜處理 淺焙 '.repeat(5), H_I:'H', brewed_at:'2026-12-07T09:00:00Z', starred:1, notes:'花香' },
+    { id: 44, display_number:2, beans_display:'測試豆 淺焙', H_I:'I', brewed_at:'2026-12-06T09:00:00Z', notes:'花香' },
+    { id: 45, display_number:3, beans_display:'另一款豆', H_I:'H', brewed_at:'2026-12-05T09:00:00Z' }
   ];
   populateFilterOptions(allBrews);
   applyFilters();

@@ -5,7 +5,7 @@ const { databaseConfig } = require('../backend/db-config');
 
 const directory = path.join(__dirname, 'CoffeeMigrator/Migrations');
 function schemaMismatch() {
-  return Object.assign(new Error('Existing V005 schema differs from the expected definition'), { code: 'MIGRATION_SCHEMA_MISMATCH' });
+  return Object.assign(new Error('Existing migration schema differs from the expected definition'), { code: 'MIGRATION_SCHEMA_MISMATCH' });
 }
 async function v005AdditionExists(conn, sql) {
   let match = /^ALTER TABLE (\w+) ADD COLUMN (\w+) INT DEFAULT NULL$/i.exec(sql);
@@ -37,6 +37,24 @@ async function v005AdditionExists(conn, sql) {
   }
   return false;
 }
+async function v007AdditionExists(conn, sql) {
+  if (/^ALTER TABLE brews ADD COLUMN display_number INT DEFAULT NULL$/i.test(sql)) return v005AdditionExists(conn, sql);
+  if (/^ALTER TABLE users ADD COLUMN next_brew_number INT NOT NULL DEFAULT 1$/i.test(sql)) {
+    const [rows] = await conn.query(`SELECT COLUMN_TYPE AS type, IS_NULLABLE AS nullable, COLUMN_DEFAULT AS initial_value
+      FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users' AND COLUMN_NAME='next_brew_number'`);
+    if (!rows.length) return false;
+    if (!/^int(?:\(\d+\))?$/i.test(rows[0].type) || rows[0].nullable !== 'NO' || String(rows[0].initial_value) !== '1') throw schemaMismatch();
+    return true;
+  }
+  if (/^ALTER TABLE brews ADD UNIQUE KEY uq_brews_owner_number \(owner_id, display_number\)$/i.test(sql)) {
+    const [rows] = await conn.query(`SELECT COLUMN_NAME AS name, NON_UNIQUE AS non_unique
+      FROM information_schema.statistics WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='brews' AND INDEX_NAME='uq_brews_owner_number' ORDER BY SEQ_IN_INDEX`);
+    if (!rows.length) return false;
+    if (rows.length !== 2 || rows.some((row, index) => row.name !== ['owner_id', 'display_number'][index] || Number(row.non_unique) !== 0)) throw schemaMismatch();
+    return true;
+  }
+  return false;
+}
 function migrations() {
   return fs.readdirSync(directory).filter(name => /^V\d+__.+\.sql$/.test(name)).sort().map(name => ({
     version: name.split('__')[0], description: name.split('__')[1].replace(/\.sql$/, '').replaceAll('_', ' '),
@@ -57,6 +75,7 @@ async function migrate(conn, statusOnly = false) {
     for (const [index, sql] of statements.entries()) {
       try {
         if (migration.version === 'V005' && await v005AdditionExists(conn, sql)) continue;
+        if (migration.version === 'V007' && await v007AdditionExists(conn, sql)) continue;
         await conn.query(sql);
       } catch (error) {
         error.migrationStep = `${migration.version} statement ${index + 1}: ${sql.match(/^(?:ALTER TABLE|CREATE TABLE(?: IF NOT EXISTS)?|INSERT INTO)\s+\w+/i)?.[0] || 'SQL statement'}`;

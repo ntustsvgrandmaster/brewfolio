@@ -98,7 +98,7 @@ test('所有已註冊 DB API 均以真實 HTTP 執行成功路徑，含重複更
         const options={cwd:path.join(__dirname,'..'),env:{...env,DB_NAME:legacy},timeout:45000};
         const args=['run','--project','database/CoffeeMigrator','--no-launch-profile','--'];
         const migrated=await execute('dotnet',args,options);
-        assert.match(migrated.stdout,/Applied V006/);
+        assert.match(migrated.stdout,/Applied V007/);
         const legacyStatus=await execute('dotnet',[...args,'--status'],options);
         assert.match(legacyStatus.stdout,/Pending: none/);
         await assert.rejects(execute('dotnet',[...args,'--status'],{

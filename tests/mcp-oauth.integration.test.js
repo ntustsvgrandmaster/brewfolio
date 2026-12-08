@@ -138,6 +138,21 @@ test('OAuth 驗證身份決定所有 MCP 個人資料範圍',{
     assert.equal(stored.token_hash,hash(aliceTokens.access_token));assert.notEqual(stored.token_hash,aliceTokens.access_token);
     aliceMcp=await mcp(aliceTokens,{'X-User-Id':String(bob.id),'X-Owner-Id':String(bob.id)});bobMcp=await mcp(bobTokens);
   });
+  await t.test('個人顯示編號經 OAuth 隔離，來源同時回傳內部 ID 與顯示編號', async () => {
+    for (const [connection, records] of [[aliceMcp,a],[bobMcp,b]]) {
+      const result = await call(connection,'search_brews',{display_number:1,include_summary:true,include_pours:true});
+      assert.notEqual(result.isError,true);
+      assert.equal(result.structuredContent.total_matching_brews,1);
+      assert.equal(result.structuredContent.brews[0].id,records.first);
+      assert.equal(result.structuredContent.brews[0].display_number,1);
+      const child = await call(connection,'get_brew',{brew_id:records.second});
+      assert.equal(child.structuredContent.brew.display_number,2);
+      assert.equal(child.structuredContent.brew.source_brew_id,records.first);
+      assert.equal(child.structuredContent.brew.source_display_number,1);
+      const missing = await call(connection,'search_brews',{display_number:999999});
+      assert.equal(missing.structuredContent.total_matching_brews,0);
+    }
+  });
   await t.test('並行搜尋、豆款摘要、總數及分頁只含自己，admin 也沒有全域讀取',async()=>{
     const [ar,br]=await Promise.all([call(aliceMcp,'search_brews',{}),call(bobMcp,'search_brews',{})]);
     for(const [result,own,other] of [[ar,a,'BOB'],[br,b,'ALICE']]){

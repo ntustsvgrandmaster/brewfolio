@@ -8,7 +8,7 @@ const { migrate, migrations } = require('../database/migrate');
 const { bootstrapAdmin } = require('../scripts/bootstrap-admin');
 const { digest } = require('../backend/auth');
 
-test('尚未套用 V006 的新帳號仍可建立、沿用與編輯自己的沖煮紀錄', {
+test('套用 V007 編號後，尚未套用 OAuth V006 的帳號仍可建立、沿用與編輯紀錄', {
   skip: !process.env.AUTH_TEST_MYSQL_SOCKET && !process.env.AUTH_TEST_MYSQL_PORT, timeout: 30000,
 }, async t => {
   const socketPath = process.env.AUTH_TEST_MYSQL_SOCKET;
@@ -24,7 +24,7 @@ test('尚未套用 V006 的新帳號仍可建立、沿用與編輯自己的沖�
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
     await pool.end(); await root.query(`DROP DATABASE ${db}`); await root.end();
   });
-  for (const migration of migrations().filter(m => m.version <= 'V005')) {
+  for (const migration of migrations().filter(m => m.version <= 'V005' || m.version === 'V007')) {
     for (const sql of migration.sql.replace(/^\s*--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean)) await pool.query(sql);
   }
   // Simulate the TiDB capability boundary alongside a real DB and real HTTP requests.
@@ -89,7 +89,7 @@ test('真實本機資料庫：遷移、登入、Session、管理員與擁有者�
   const password = 'Local-test-password-123!';
   const setup = { username: 'admin', password, displayName: '管理員', claimLegacy: true };
   await t.test('舊資料遷移不遺失，認領只能初始化一次', async () => {
-    assert.deepEqual(await migrate(conn, true), ['V001','V002','V003','V004','V005','V006']);
+    assert.deepEqual(await migrate(conn, true), ['V001','V002','V003','V004','V005','V006','V007']);
     for (const m of migrations().slice(0,4)) {
       for (const sql of m.sql.replace(/^\s*--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean)) await conn.query(sql);
     }
@@ -107,7 +107,7 @@ test('真實本機資料庫：遷移、登入、Session、管理員與擁有者�
       return conn.query(sql,params);
     } };
     await assert.rejects(migrate(interrupted), { code: 'TEST_INTERRUPTION' });
-    assert.deepEqual(await migrate(conn), ['V005','V006']);
+    assert.deepEqual(await migrate(conn), ['V005','V006','V007']);
     assert.deepEqual(await migrate(conn), []);
     await bootstrapAdmin(conn, setup);
     await assert.rejects(bootstrapAdmin(conn, setup), /已建立/);

@@ -16,6 +16,10 @@ function brewRatioMarkup(brew) {
   return `<span>${ratio(water)}</span>${positive(brew.ice_vol)
     ? `<small class="ratio-secondary">總 ${ratio(water + Number(brew.ice_vol))}</small>` : ''}`;
 }
+function brewDisplayNumber(brew) {
+  const number = Number(brew?.display_number);
+  return Number.isInteger(number) && number > 0 ? String(number) : '—';
+}
 function scoreDots(val) {
   if (!val) return '—';
   let dots = '';
@@ -249,7 +253,7 @@ function applyFilters() {
   }
   contentEl.innerHTML = `
     <table class="brew-table" role="table">
-      <thead role="rowgroup"><tr role="row"><th class="th-star" role="columnheader" title="標註"><span aria-hidden="true">★</span><span class="visually-hidden">標註</span></th><th role="columnheader">ID</th>
+      <thead role="rowgroup"><tr role="row"><th class="th-star" role="columnheader" title="標註"><span aria-hidden="true">★</span><span class="visually-hidden">標註</span></th><th role="columnheader">編號</th>
         ${renderSortHeader('date')}
         ${renderSortHeader('bean')}
         </tr></thead>
@@ -257,7 +261,7 @@ function applyFilters() {
         ${list.map(b => `
           <tr role="row" onclick="loadDetail(${b.id})">
             <td class="td-star" role="cell"><span class="star-icon${b.starred ? ' filled' : ''}"${b.starred ? ' title="已標註"' : ''}>${b.starred ? '★' : ''}</span></td>
-            <td class="td-id" role="cell"><span class="brew-id">#${b.id}</span></td>
+            <td class="td-id" role="cell"><span class="brew-id">#${brewDisplayNumber(b)}</span></td>
             <td class="td-date" role="cell"><span class="brew-date">${formatDate(b.brewed_at)}</span></td>
             <td class="td-beans" role="cell"><span class="brew-beans">${escAttr(b.beans_display || '-')}</span></td>
           </tr>`).join('')}
@@ -324,13 +328,13 @@ function renderDetail(b) {
       <div class="detail-meta">
         <span class="detail-date">${formatDate(b.brewed_at)}</span>
         <span class="hi-badge">${h_i || '—'}</span>
-        <span class="detail-date" style="color:var(--ink-faint)">ID #${b.id}</span>
+        <span class="detail-date" style="color:var(--ink-faint)">紀錄 #${brewDisplayNumber(b)}</span>
       </div>
       <div class="detail-actions">
         <button type="button" class="add-btn brew-action" onclick="brewAgain()">再煮一杯</button>
         <button type="button" class="notes-edit-btn brew-action" onclick="editBrew()">編輯紀錄</button>
         ${beanBrewCount > 0 ? `<button type="button" class="notes-edit-btn brew-action" onclick="showBeanBrews()">查看全部紀錄 (${beanBrewCount})</button>` : ''}
-        ${b.source_brew_id ? `<button type="button" class="notes-edit-btn" onclick="loadDetail(${Number(b.source_brew_id)})">沿用紀錄 #${Number(b.source_brew_id)} →</button>` : ''}
+        ${b.source_brew_id ? `<button type="button" class="notes-edit-btn" onclick="loadDetail(${Number(b.source_brew_id)})">沿用紀錄 #${brewDisplayNumber({display_number:b.source_display_number})} →</button>` : ''}
       </div>
     </div>
 
@@ -498,7 +502,7 @@ async function brewAgain() {
   initForm();
   sourceBrewId = source.id;
   document.getElementById('brew-source').hidden = false;
-  document.getElementById('brew-source-label').textContent = `沿用紀錄 #${source.id} 的配方；時間、評分與心得請重新記錄。`;
+  document.getElementById('brew-source-label').textContent = `沿用紀錄 #${brewDisplayNumber(source)} 的配方；時間、評分與心得請重新記錄。`;
   const fields = { 'f-bean-weight': 'bean_weight', 'f-grind': 'grind', 'f-water-vol': 'water_vol', 'f-water-temp': 'water_temp', 'f-ice-vol': 'ice_vol' };
   Object.entries(fields).forEach(([id, key]) => document.getElementById(id).value = source[key] ?? '');
   document.getElementById('f-hi').value = source.H_I ?? source.h_i ?? 'H';
@@ -525,7 +529,7 @@ async function editBrew() {
   initForm();
   editingBrewId = brew.id;
   document.getElementById('brew-edit-sync-hint').hidden = false;
-  document.getElementById('brew-form-title').textContent = `編輯沖煮紀錄 #${brew.id}`;
+  document.getElementById('brew-form-title').textContent = `編輯沖煮紀錄 #${brewDisplayNumber(brew)}`;
   document.getElementById('submit-btn').textContent = '儲存修改';
   const fields = { 'f-bean-weight': 'bean_weight', 'f-grind': 'grind', 'f-water-vol': 'water_vol',
     'f-water-temp': 'water_temp', 'f-ice-vol': 'ice_vol' };
@@ -737,7 +741,7 @@ let deleteTargetName = '';
 function openDeleteModal(id, name) {
   deleteTargetId   = id;
   deleteTargetName = name;
-  document.getElementById('modal-beans-name').textContent = name || `#${id}`;
+  document.getElementById('modal-beans-name').textContent = name || `#${brewDisplayNumber(currentBrew)}`;
   document.getElementById('modal-confirm-input').value = '';
   document.getElementById('modal-delete-btn').disabled = true;
   document.getElementById('delete-modal').classList.add('open');

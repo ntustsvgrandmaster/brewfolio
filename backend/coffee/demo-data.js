@@ -29,7 +29,7 @@ const rows = [
 ];
 // Fixed fictional timestamps for a reproducible demo, with no implied timezone.
 const dripperIds = {101:11,102:12,104:11,201:12,301:12,302:13,303:11};
-const brews = rows.map((row, i) => ({ ...base, ...row, dripper_id:dripperIds[row.id] ?? null,
+const brews = rows.map((row, i) => ({ ...base, ...row, display_number: i + 1, dripper_id:dripperIds[row.id] ?? null,
   brewed_at: `2026-10-${String(i + 1).padStart(2, '0')} 09:00:00` }));
 const steps = [
   { pour_order: 0, volume_ml: 30, duration_s: 10, wait_s: 25 },

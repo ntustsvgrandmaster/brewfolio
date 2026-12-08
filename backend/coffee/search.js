@@ -13,6 +13,7 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => {
   return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
 }, 'Use a real calendar date in YYYY-MM-DD format');
 const searchSchema = z.object({
+  display_number: id.optional().describe('Exact per-user record number shown as #N. This is not the internal brew_id; resolve a user-cited number here before get/compare.'),
   bean_id: id.optional().describe('Exact bean master ID; never inferred from snapshot names.'),
   bean_name: z.string().trim().min(1).max(100).optional().describe('Partial master bean name. Whole known coffee terms expand to aliases; unknown or qualified phrases stay literal. Never parses a free-text sentence.'),
   process: z.string().trim().min(1).max(50).optional().describe('Bean master processing label; whole known terms expand to aliases, independently of roast_level.'),
@@ -77,6 +78,7 @@ function sqlFilters(filters) {
   textFilter('mb.process', 'process', metadata, metadataParams);
   textFilter('mb.roast_level', 'roast_level', metadata, metadataParams);
   if (filters.available_only) bean.push('mb.is_finished = 0');
+  if (filters.display_number !== undefined) { base.push('b.display_number = ?'); baseParams.push(filters.display_number); }
   if (filters.dripper_id !== undefined) { base.push('d.id = ?'); baseParams.push(filters.dripper_id); }
   textFilter('d.name', 'dripper_name', base, baseParams);
   textFilter('d.material', 'dripper_material', base, baseParams);
@@ -108,7 +110,8 @@ function beanMatches(bean, filters, plan = planSearch(filters), includeMetadata 
 function baseMatches(brew, filters, dripper, plan = planSearch(filters)) {
   filters = plan.filters;
   const day = brew.brewed_at?.slice(0, 10);
-  return (filters.dripper_id === undefined || dripper?.id === filters.dripper_id)
+  return (filters.display_number === undefined || brew.display_number === filters.display_number)
+    && (filters.dripper_id === undefined || dripper?.id === filters.dripper_id)
     && matchesText(dripper?.name, plan.text.dripper_name)
     && matchesText(dripper?.material, plan.text.dripper_material)
     && (!filters.drink_type || brew.H_I === filters.drink_type)

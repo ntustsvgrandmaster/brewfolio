@@ -313,3 +313,17 @@ test('OAuth claims 中偽造的普通 userId 物件不能成為查詢身份', as
     headers:{Authorization:'Bearer fixture','Content-Type':'application/json'},body:'{}'});
   assert.equal(response.status,401);assert.equal(repositories,0);
 });
+
+
+test('MCP demo 顯示編號可以解析成內部 ID，來源編號不混用 primary key', async t => {
+  const client = await connect(t);
+  const result = await call(client, 'search_brews', { display_number: 2 });
+  assert.equal(result.total_matching_brews, 1);
+  assert.equal(result.brews[0].display_number, 2);
+  assert.equal(result.brews[0].id, 102);
+  const detail = await call(client, 'get_brew', { brew_id: result.brews[0].id });
+  assert.equal(detail.brew.source_brew_id, 101);
+  assert.equal(detail.brew.source_display_number, 1);
+  assert.throws(() => parseSearch({ display_number: 0 }));
+  assert.throws(() => parseSearch({ display_number: '2' }));
+});

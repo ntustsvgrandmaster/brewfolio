@@ -1,3 +1,4 @@
+const { allocateBrewNumber } = require('./brew-numbering');
 const express = require('express');
 const path = require('path');
 const mysql = require('mysql2/promise');
@@ -68,7 +69,7 @@ async function syncDerivedBrews(conn, sourceId, change, values, ownerId) {
 app.get('/api/brews', async (req, res) => {
   try {
     const [rows] = await pool.query(
-      `SELECT b.id, b.brewed_at, b.H_I, b.starred, b.notes,
+      `SELECT b.id, b.display_number, b.brewed_at, b.H_I, b.starred, b.notes,
               b.dripper_id, d.name AS dripper_name, d.material AS dripper_material,
               TRIM(CONCAT_WS(' ',
                 IF(b.bean_id IS NOT NULL AND mb.id IS NOT NULL, mb.beans_name, b.beans_name),
@@ -90,8 +91,8 @@ app.get('/api/brews/:id', async (req, res) => {
   if (!validPathId(req.params.id)) return res.status(400).json({ error: 'ID 必須是正整數' });
   try {
     const [[brew]] = await pool.query(
-      `SELECT b.id, b.brewed_at,
-              b.bean_id, b.source_brew_id, b.dripper_id,
+      `SELECT b.id, b.display_number, b.brewed_at,
+              b.bean_id, b.source_brew_id, source.display_number AS source_display_number, b.dripper_id,
               d.name AS dripper_name, d.material AS dripper_material,
               IF(b.bean_id IS NOT NULL AND mb.id IS NOT NULL, mb.beans_name, b.beans_name) AS beans_name,
               IF(b.bean_id IS NOT NULL AND mb.id IS NOT NULL, mb.process,    b.process)    AS process,
@@ -107,6 +108,7 @@ app.get('/api/brews/:id', async (req, res) => {
        FROM brews b
        LEFT JOIN myBeans mb ON b.bean_id = mb.id AND mb.owner_id = b.owner_id
        LEFT JOIN drippers d ON b.dripper_id = d.id AND d.owner_id = b.owner_id
+       LEFT JOIN brews source ON source.id = b.source_brew_id AND source.owner_id = b.owner_id
        WHERE b.id = ? AND b.owner_id = ?`,
       [req.params.id, req.user.id]
     );
@@ -132,6 +134,7 @@ async function saveBrew(req, res, editing = false) {
     conn = await pool.getConnection();
     await conn.beginTransaction();
     let existing;
+    let displayNumber = editing ? null : await allocateBrewNumber(conn, req.user.id);
     if (editing) {
       [[existing]] = await conn.query('SELECT * FROM brews WHERE id = ? AND owner_id = ? FOR UPDATE', [req.params.id, req.user.id]);
       if (!existing) {
@@ -139,6 +142,7 @@ async function saveBrew(req, res, editing = false) {
         return res.status(404).json({ error: '找不到沖煮紀錄' });
       }
     }
+    if (editing) displayNumber = existing.display_number ?? null;
     if (!editing && sourceId !== null) {
       const [[source]] = await conn.query('SELECT id FROM brews WHERE id = ? AND owner_id = ? FOR UPDATE', [sourceId, req.user.id]);
       if (!source) {
@@ -191,16 +195,16 @@ async function saveBrew(req, res, editing = false) {
         `INSERT INTO brews
            (bean_id, beans_name, process, roast_level,
             grind, H_I, bean_weight, water_vol, water_temp, ice_vol,
-            sour, sweet, bitter, richness, aroma, notes, dripper_id, source_brew_id, owner_id)
+            sour, sweet, bitter, richness, aroma, notes, dripper_id, display_number, source_brew_id, owner_id)
          VALUES (?, ?, ?, ?,
                  ?, ?, ?, ?, ?, ?,
-                 ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           brew.bean_id, beans_name, process, roast_level,
           brew.grind, brew.H_I, brew.bean_weight,
           brew.water_vol, brew.water_temp, brew.ice_vol,
           brew.sour, brew.sweet, brew.bitter, brew.richness, brew.aroma,
-          brew.notes || null, brew.dripper_id, sourceId, req.user.id,
+          brew.notes || null, brew.dripper_id, displayNumber, sourceId, req.user.id,
         ]
       );
       brewId = result.insertId;
@@ -214,9 +218,12 @@ async function saveBrew(req, res, editing = false) {
     }
 
     await conn.commit();
-    res.json({ id: brewId, warnings, synced_count: syncedCount });
+    res.json({ id: brewId, display_number: displayNumber, warnings, synced_count: syncedCount });
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
+    if (err.code === 'BREW_NUMBER_MIGRATION_REQUIRED') {
+      return res.status(503).json({ error: '紀錄編號功能需要先完成資料庫 migration' });
+    }
     if (err.code === 'ER_NO_REFERENCED_ROW_2' && err.message.includes('fk_brews_dripper')) {
       return res.status(400).json({ error: '濾杯已不存在，請重新選擇' });
     }

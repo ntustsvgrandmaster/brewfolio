@@ -210,6 +210,7 @@ function api(sourceExists = true, { existing, failPour = false, descendants = []
   const conn = { beginTransaction: async()=>{}, rollback: async()=>{rolledBack=true;}, release(){},
     commit: async()=>{committed=true;}, query: async(sql,params)=>{
       queries.push({sql,params});
+    if (sql.startsWith('SELECT next_brew_number')) return [[{next_brew_number:1}]];
       if (tidb && /\bFOR SHARE\b|\bLOCK IN SHARE MODE\b/.test(sql)) {
         throw Object.assign(new Error('TiDB does not support shared locking reads'), {code:'ER_NOT_SUPPORTED_YET'});
       }
@@ -458,7 +459,7 @@ test('再煮一杯後修改參數：API 寫入修改後的新紀錄與注水資�
   ]);
   assert.equal(a.committed(),true);
   // 新增流程只查詢來源並 INSERT，新參數不會 UPDATE／DELETE 原沖煮或注水資料。
-  assert.ok(a.queries.every(q=>/^\s*(SELECT|INSERT)\b/i.test(q.sql)));
+  assert.ok(a.queries.every(q=>/^\s*(SELECT|INSERT)\b/i.test(q.sql) || q.sql === 'UPDATE users SET next_brew_number = next_brew_number + 1 WHERE id = ?'));
   assert.deepEqual(JSON.parse(f.run('JSON.stringify(currentBrew)')),original);
 });
 
@@ -618,7 +619,7 @@ test('排序呈現保留單一啟用欄位、雙向提示、方向語意與無�
     const html = f.get('list-content').innerHTML;
     assert.equal((html.match(/class="is-sorted"/g) || []).length, 1);
     assert.equal((html.match(/sort-arrow--inactive/g) || []).length, 1);
-    assert.match(html, /<th role="columnheader">ID<\/th>/);
+    assert.match(html, /<th role="columnheader">編號<\/th>/);
     assert.ok(html.includes(title));
     assert.match(html, /⇅/);
   };
@@ -636,12 +637,12 @@ test('排序呈現保留單一啟用欄位、雙向提示、方向語意與無�
 
 test('標註按鈕同步 aria-pressed、篩選與重設，列表星號位於 ID 左側', () => {
   const f = frontend();
-  f.run("allBrews = [{id:90046,starred:1,beans_display:'已標註'},{id:44,starred:0,beans_display:'未標註'}]; applyFilters()");
+  f.run("allBrews = [{id:90046,display_number:1,starred:1,beans_display:'已標註'},{id:44,display_number:2,starred:0,beans_display:'未標註'}]; applyFilters()");
   assert.equal(f.get('filter-starred-btn').getAttribute('aria-pressed'), 'false');
   let html = f.get('list-content').innerHTML;
   assert.match(html, /<table class="brew-table" role="table">/);
-  assert.match(html, /<td class="td-star" role="cell"><span class="star-icon filled" title="已標註">★<\/span><\/td>\s*<td class="td-id" role="cell"><span class="brew-id">#90046/);
-  assert.match(html, /<td class="td-star" role="cell"><span class="star-icon"><\/span><\/td>\s*<td class="td-id" role="cell"><span class="brew-id">#44/);
+  assert.match(html, /<td class="td-star" role="cell"><span class="star-icon filled" title="已標註">★<\/span><\/td>\s*<td class="td-id" role="cell"><span class="brew-id">#1/);
+  assert.match(html, /<td class="td-star" role="cell"><span class="star-icon"><\/span><\/td>\s*<td class="td-id" role="cell"><span class="brew-id">#2/);
   f.run('toggleStarFilter()');
   assert.equal(f.get('filter-starred-btn').getAttribute('aria-pressed'), 'true');
   assert.equal(f.get('list-count').textContent, '1 / 2 筆');
@@ -685,4 +686,24 @@ test('窄版排序與表頭共用狀態，排序與外露的搜尋不計入隱�
   f.run("setTemperatureFilter('H')");
   assert.equal(f.get('mobile-sort').value, 'date-asc');
   assert.equal(f.get('mobile-filter-count').textContent, ' 1');
+});
+
+
+test('畫面與沿用提示顯示個人編號，內部載入與來源關聯仍使用 primary key', async () => {
+  const f = frontend();
+  f.run("allBrews = [{id:90046,display_number:3,beans_display:'測試豆'}]; applyFilters()");
+  let html = f.get('list-content').innerHTML;
+  assert.match(html, /loadDetail\(90046\)/);
+  assert.match(html, /class="brew-id">#3/);
+  assert.doesNotMatch(html, /class="brew-id">#90046/);
+  f.run("currentBrew = {id:90046,display_number:3,source_brew_id:44,source_display_number:2,bean_id:3,H_I:'H'}; renderDetail(currentBrew)");
+  html = f.get('detail-content').innerHTML;
+  assert.match(html, /紀錄 #3/);
+  assert.match(html, /loadDetail\(44\)/);
+  assert.match(html, /沿用紀錄 #2/);
+  await f.run('brewAgain()');
+  assert.equal(f.run('sourceBrewId'),90046);
+  assert.match(f.get('brew-source-label').textContent, /沿用紀錄 #3/);
+  f.run('currentBrew.display_number = null');
+  assert.equal(f.run('brewDisplayNumber(currentBrew)'), '—');
 });

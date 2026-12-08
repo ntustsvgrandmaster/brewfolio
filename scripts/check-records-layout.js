@@ -28,7 +28,7 @@ function main() {
     let html = read('frontend/index.html')
       .replace(/<script[^>]*src="[^"]+"[^>]*><\/script>/g, '')
       .replace(/<link[^>]*>/g, '');
-    html = html.replace('</head>', () => `<style>${read('frontend/auth.css')}</style></head>`);
+    html = html.replace('</head>', () => `<style>${read('frontend/styles/tokens.css')}\n${read('frontend/auth.css')}</style></head>`);
     const stub = 'window.coffeeAuth={start(){},closePanel(){},fetch(){throw new Error("No network in layout fixture")}};';
     html = html.replace('</body>', () => `<script>${stub}</script><script>${read('frontend/journal.js')}</script><script>${read('tests/helpers/records-layout.browser.js')}</script></body>`);
     const fixture = path.join(directory, 'fixture.html');

@@ -1,0 +1,153 @@
+/* Brewfolio design tokens.
+ * Source: user-supplied UI principles, reconciled with the current application.
+ * Preserve existing colours and type sizes; do not use the draft's provisional swatches.
+ * Change shared tokens only for an intentional shared design change.
+ */
+:root {
+  /* Semantic colours: verified against the existing UI. */
+  --bg-page: #f5f0e8;
+  --bg-paper: #fdfaf4;
+  --bg-header: #e9e2d8;
+  --line: #d4c4a8;
+  --text-label: #a89070;
+  --text-header: #5a4a32;
+  --text-body: #5a4a32;
+  --text-strong: #1a1208;
+  --fill-selected: var(--text-strong);
+  --text-on-selected: var(--bg-page);
+  --accent-star: #8b4513;
+  --accent-star-on-selected: #c4702a;
+  --fill-hover: #ede5d4;
+  --color-danger: #c0392b;
+  --bg-danger: #fff0ee;
+  --dot-hot: #b5654a;
+  --dot-iced: #6c8ca3;
+
+  /* Typography: retain current rendered sizes during token extraction. */
+  --font-number: 'IBM Plex Mono', monospace;
+  --font-title: 'Libre Baskerville', serif;
+  --fs-label: 12px;
+  --fs-filter-label: 11px;
+  --fs-control: 13px;
+  --fs-body: 0.85rem;
+  --fs-value: 1.05rem;
+  --fs-title: 2rem;
+  --fs-id: 0.75rem;
+  --ls-label: 0.08em;
+  --lh-label: 18px;
+  --lh-record: 1.5;
+
+  /* Shared controls and spacing. Touch sizing is applied during a scoped UI change,
+   * not by changing every existing control as a side effect of importing this file. */
+  --control-h: 34px;
+  --control-h-touch: 44px;
+  --radius: 3px;
+  --border: 1px;
+  --sort-underline: 2px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --gap-label: 6px;
+  --pad-control-x: 8px;
+  --pad-segment-x: 10px;
+  --focus-ring: 2px;
+  --focus-offset: 2px;
+  --focus-inset: -3px;
+  --sort-arrow-width: 1.25em;
+  --sort-opacity-idle: 0.4;
+  --sort-opacity-hover: 0.7;
+
+  /* Page and filter geometry. */
+  --container-max: 1200px;
+  --container-pad: 24px;
+  --container-pad-narrow: 16px;
+  --w-filter-search-min: 240px;
+  --w-filter-bean: 220px;
+  --w-filter-roast: 150px;
+  --w-filter-star: 132px;
+  --w-seg-option: 72px;
+  --w-filter-toggle: 88px;
+  --gap-filters: 16px;
+  --w-count-min: 12ch;
+
+  /* Shared row geometry; name column takes the remaining space.
+   * Horizontal cell padding is half --gap-cols, preserving a 24px text gutter. */
+  --col-star: 48px;
+  --col-id: 88px;
+  --col-date: 208px;
+  --col-temp: 72px;
+  --gap-cols: 24px;
+  --pad-row-y: 14px;
+  --pad-header-y: 8px;
+  --row-min-h: 52px;
+  --size-star: 16px;
+  --size-dot: 8px;
+  --size-clear-filter: 24px;
+  --offset-clear-filter-y: 5px;
+  --pad-bean-select-end: 50px;
+
+  /* Size queries require literal constants; var() is not valid in @container conditions.
+   * Wide: content >= 1140px. Medium: 640px <= content < 1140px. Narrow: content < 640px.
+   * Single-row minimum = 240 + 220 + 150 + (72 * 3) + 132 + (16 * 4) = 1122px.
+   * 1140px adds 18px of reserve. Recalculate AND update the @container literal
+   * whenever a control or gap changes. Max content = 1200 - (24 * 2) = 1152px.
+   * Gutter switch uses the outer frame: 688 = 640 + (24 * 2), avoiding a query loop.
+   */
+  --breakpoint-records-wide: 1140px;
+  --breakpoint-records-medium: 640px;
+  --breakpoint-records-gutter: 688px;
+
+  /* Compatibility aliases: existing screens continue to use the same values.
+   * New components should prefer the semantic names above. */
+  --bg: var(--bg-page);
+  --paper: var(--bg-paper);
+  --ink: var(--text-strong);
+  --ink-light: var(--text-body);
+  --ink-faint: var(--text-label);
+  --accent: var(--accent-star);
+  --accent-light: var(--accent-star-on-selected);
+  --rule: var(--line);
+  --score-fill: var(--accent-star);
+  --score-empty: var(--line);
+  --hover: var(--fill-hover);
+  --danger: var(--color-danger);
+  --danger-bg: var(--bg-danger);
+  --report-label-size: var(--fs-label);
+  --report-label-spacing: var(--ls-label);
+  --report-label-color: var(--text-header);
+  --surface-header: var(--bg-header);
+  --records-max-width: var(--container-max);
+  --records-gutter: var(--container-pad);
+  --records-gutter-narrow: var(--container-pad-narrow);
+  --records-breakpoint-wide: var(--breakpoint-records-wide);
+  --records-breakpoint-medium: var(--breakpoint-records-medium);
+  --layout-gap: var(--gap-filters);
+  --label-gap: var(--gap-label);
+  --width-bean: var(--w-filter-bean);
+  --width-roast: var(--w-filter-roast);
+  --width-temperature: calc(var(--w-seg-option) * 3);
+  --width-starred: var(--w-filter-star);
+  --search-min: var(--w-filter-search-min);
+  --record-star: var(--col-star);
+  --record-id: var(--col-id);
+  --record-date: var(--col-date);
+  --record-columns: var(--record-star) var(--record-id) var(--record-date) minmax(0, 1fr);
+  --cell-pad-x: calc(var(--gap-cols) / 2);
+  --cell-pad-y: var(--pad-row-y);
+  --header-pad-y: var(--pad-header-y);
+  --row-min-height: var(--row-min-h);
+  --card-star: var(--size-star);
+  --card-gap: var(--space-2);
+  --control-height: var(--control-h);
+  --control-radius: var(--radius);
+  --control-font: var(--fs-control);
+  --control-border: var(--border) solid var(--line);
+  --segment-padding: 0 var(--pad-segment-x);
+  --filter-toggle-width: var(--w-filter-toggle);
+  --color-dot: var(--size-dot);
+  --arrow-width: var(--sort-arrow-width);
+  --focus-width: var(--focus-ring);
+}
+
+.num, .count { font-variant-numeric: tabular-nums; }

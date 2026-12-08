@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const mysql = require('mysql2/promise');
+const { waitForTestDatabase } = require('./helpers/wait-for-test-database');
 
 async function main() {
   // Intentionally ignore all production DB_* settings and .env.
@@ -9,18 +10,19 @@ async function main() {
   if (!Number.isInteger(port) || port<1024 || port>65535 || process.env.AUTH_TEST_MYSQL_SOCKET) {
     throw new Error('Set AUTH_TEST_MYSQL_PORT to a disposable TiDB on 127.0.0.1; sockets are not used by this runner');
   }
-  let conn;
-  const deadline=Date.now()+20000;
-  while (!conn) {
-    try { conn=await mysql.createConnection({host:'127.0.0.1',port,user:'root',password:'',connectTimeout:1000}); }
-    catch (error) {
-      if (error.code!=='ECONNREFUSED' || Date.now()>=deadline) throw error;
-      await new Promise(resolve=>setTimeout(resolve,500));
+  const { conn, server } = await waitForTestDatabase(async () => {
+    let connection;
+    try {
+      connection = await mysql.createConnection({host:'127.0.0.1',port,user:'root',password:'',connectTimeout:1000});
+      const [[server]] = await connection.query({sql: `SELECT VERSION() AS version, @@tidb_txn_mode AS transaction_mode,
+        @@tidb_enable_noop_functions AS noop_functions, @@foreign_key_checks AS foreign_keys`, timeout: 2000});
+      return { conn: connection, server };
+    } catch (error) {
+      if (connection) connection.destroy();
+      throw error;
     }
-  }
+  });
   try {
-    const [[server]]=await conn.query(`SELECT VERSION() AS version, @@tidb_txn_mode AS transaction_mode,
-      @@tidb_enable_noop_functions AS noop_functions, @@foreign_key_checks AS foreign_keys`);
     if (!/TiDB/i.test(server.version) || server.transaction_mode!=='pessimistic' || server.noop_functions!=='OFF' || server.foreign_keys!==1) {
       throw new Error('Tests require TiDB with pessimistic transactions, foreign keys ON and no-op functions OFF');
     }

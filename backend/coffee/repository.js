@@ -25,7 +25,7 @@ function createDemoRepository(fixtures = demoFixtures) {
   const attach = brew => {
     const bean = fixtures.beans.find(bean => bean.id === brew.bean_id);
     const dripper = fixtures.drippers.find(dripper => dripper.id === brew.dripper_id);
-    return { ...brew, master_id: bean?.id ?? null, master_name: bean?.beans_name ?? null,
+    return { ...brew, source_display_number: fixtures.brews.find(row => row.id === brew.source_brew_id)?.display_number ?? null, master_id: bean?.id ?? null, master_name: bean?.beans_name ?? null,
       master_process: bean?.process ?? null, master_roast: bean?.roast_level ?? null,
       master_finished: bean?.is_finished ?? null,
       saved_dripper_id: dripper?.id ?? null, dripper_name: dripper?.name ?? null, dripper_material: dripper?.material ?? null };
@@ -88,7 +88,8 @@ function createMysqlRepository(env = process.env, injectedPool, identity) {
   const select = `b.*, mb.id AS master_id, mb.beans_name AS master_name,
     mb.process AS master_process, mb.roast_level AS master_roast, mb.is_finished AS master_finished,
     d.id AS saved_dripper_id, d.name AS dripper_name, d.material AS dripper_material,
-    CASE WHEN source.owner_id = b.owner_id THEN b.source_brew_id ELSE NULL END AS source_brew_id`;
+    CASE WHEN source.owner_id = b.owner_id THEN b.source_brew_id ELSE NULL END AS source_brew_id,
+    source.display_number AS source_display_number`;
   const dripperJoin = 'LEFT JOIN drippers d ON d.id = b.dripper_id AND d.owner_id = b.owner_id';
   const from = `FROM brews b LEFT JOIN myBeans mb ON mb.id = b.bean_id AND mb.owner_id = b.owner_id
     ${dripperJoin}

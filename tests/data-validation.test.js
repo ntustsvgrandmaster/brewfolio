@@ -63,8 +63,9 @@ function api({ beanExists = true, beanUsed = false, connectionFails = false, dri
   let committed = false, rolledBack = false;
   const query = async (sql, params) => {
     queries.push({ sql, params });
+    if (sql.startsWith('SELECT next_brew_number')) return [[{next_brew_number:1}]];
     if (!dripperExists && (
-      (sql.includes('INSERT INTO brews') && params.at(-3) !== null) ||
+      (sql.includes('INSERT INTO brews') && params.at(-4) !== null) ||
       (sql.startsWith('UPDATE brews SET dripper_id') && params[0] !== null)
     )) {
       throw Object.assign(new Error('fk_brews_dripper'), { code: 'ER_NO_REFERENCED_ROW_2' });
