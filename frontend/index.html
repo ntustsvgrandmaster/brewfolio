@@ -1068,12 +1068,12 @@
           </div>
           <label id="machine-label">磨豆機<select id="f-machine" onchange="changeMachine()"></select></label>
           <label id="shop-label" hidden>代磨商家<input id="f-shop" maxlength="100" placeholder="店名（選填）"></label>
-          <label><span id="setting-label">研磨設定</span><input id="f-grind" maxlength="48" placeholder="例如 24 或 2.1.0"></label>
+          <label><span id="setting-label">研磨設定</span><input id="f-grind" maxlength="48" placeholder="24 / 3.5 / 1.2.0 / 中粗 / 手沖用..."></label>
         </div>
         <div class="setup-row"><button type="button" class="bean-edit-btn" id="quick-machine" onclick="editMachine()">＋ 新增磨豆機</button></div>
         <details id="grind-advanced"><summary>主觀粗細與研磨備註</summary>
           <div class="setup-grid"><label>主觀粗細<select id="f-degree"><option value="">未記錄</option><option>極細</option><option>細</option><option>中細</option><option>中</option><option>中粗</option><option>粗</option><option>極粗</option></select></label>
-          <label>研磨備註<input id="f-grind-note" maxlength="500" placeholder="例如，比上次粗一點"></label></div>
+          <label>研磨備註<input id="f-grind-note" maxlength="500" placeholder="例：比上次粗"></label></div>
         </details>
       </div>
     </div>
@@ -1132,7 +1132,7 @@
 
     <!-- 備註 -->
     <div class="form-section">
-      <div class="form-section-title">備註</div>
+      <div class="form-section-title">備註 (選填)</div>
       <div class="form-field">
         <textarea id="f-notes"></textarea>
       </div>

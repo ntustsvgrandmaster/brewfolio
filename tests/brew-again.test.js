@@ -795,3 +795,21 @@ test('V008 前保留豆款基本欄位，磨豆機顯示需升級而非空清單
   await f.run('showMachines()');
   assert.match(f.get('machine-list').innerHTML,/V008/);
 });
+
+test('新增與再煮只在開啟時抽備註提示，編輯保留原文', async () => {
+  const f = frontend();
+  const notes = f.get('f-notes');
+  f.run('Math.random = () => 0');
+  await f.run('showAdd()');
+  assert.equal(notes.placeholder, f.run('NOTE_HINTS[0]'));
+  assert.equal(notes.value, '');
+  f.run("Math.random = () => 0.999; changeSource('shop')");
+  assert.equal(notes.placeholder, f.run('NOTE_HINTS[0]'));
+  f.run("currentBrew = {id:42,bean_id:3,H_I:'H',notes:'原心得'}");
+  await f.run('brewAgain()');
+  assert.equal(notes.placeholder, f.run('NOTE_HINTS.at(-1)'));
+  assert.equal(notes.value, '');
+  await f.run('editBrew()');
+  assert.equal(notes.placeholder, '');
+  assert.equal(notes.value, '原心得');
+});

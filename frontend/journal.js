@@ -533,7 +533,7 @@ async function editBrew() {
   if (!currentBrew) return;
   const brew = currentBrew;
   setView('view-add');
-  initForm();
+  initForm({ editing: true });
   editingBrewId = brew.id;
   document.getElementById('brew-edit-sync-hint').hidden = false;
   document.getElementById('brew-form-title').textContent = `編輯沖煮紀錄 #${brewDisplayNumber(brew)}`;
@@ -557,7 +557,14 @@ async function editBrew() {
   await loadBrewOptions(brew);
 }
 
-function initForm() {
+const NOTE_HINTS = [
+  '酸質明亮、尾韻偏苦，下次試試降低水溫…',
+  '悶蒸 30 秒，粉層有點塌，注水可以再慢一點…',
+  '養豆第 7 天，香氣最漂亮的一杯…',
+  '朋友說像烏龍茶，有明顯花香…',
+];
+
+function initForm({ editing = false } = {}) {
   formRevision++;
   beansReady = false;
   drippersReady = false;
@@ -574,7 +581,9 @@ function initForm() {
     document.getElementById(id).value = '';
   });
   document.getElementById('f-beans').value = '';
-  document.getElementById('f-notes').value = '';
+  const notes = document.getElementById('f-notes');
+  notes.value = '';
+  notes.placeholder = editing ? '' : NOTE_HINTS[Math.floor(Math.random() * NOTE_HINTS.length)];
   setBrewTemperature('H');
   document.getElementById('form-error').innerHTML = '';
 
@@ -1540,7 +1549,6 @@ function renderGrinding(g,setting) {
   fillMachineOptions(g?.grinder);
   fieldNode('f-shop').value = g?.shop || '';
   fieldNode('f-grind').value = setting ?? '';
-  fieldNode('f-grind').placeholder = sourceMode==='shop'?'例如 V60 手沖用':'例如 24 或 2.1.0';
   fieldNode('f-degree').value = g?.degree || '';
   fieldNode('f-grind-note').value = g?.note || '';
   fieldNode('grind-advanced').open = !!(g?.degree || g?.note);
