@@ -7,14 +7,19 @@ function fmt(val, unit = '') {
   return `${escAttr(String(val))}<span class="param-unit">${escAttr(unit)}</span>`;
 }
 // Use recorded inputs; this is not beverage yield or extraction yield.
-function brewRatioMarkup(brew) {
+function brewRatios(brew) {
   const positive = value => value !== null && value !== undefined && String(value).trim() !== ''
     && Number.isFinite(Number(value)) && Number(value) > 0;
-  if (!positive(brew.bean_weight) || !positive(brew.water_vol)) return fmt(null);
+  if (!positive(brew.bean_weight) || !positive(brew.water_vol)) return { water: null, total: null };
   const coffee = Number(brew.bean_weight), water = Number(brew.water_vol);
   const ratio = amount => `1:${Number((amount / coffee).toFixed(1))}`;
-  return `<span>${ratio(water)}</span>${positive(brew.ice_vol)
-    ? `<small class="ratio-secondary">總 ${ratio(water + Number(brew.ice_vol))}</small>` : ''}`;
+  return {
+    water: ratio(water),
+    total: positive(brew.ice_vol) ? ratio(water + Number(brew.ice_vol)) : null,
+  };
+}
+function ratioCell(label, value) {
+  return `<div class="param-item"><span class="param-label">${label}</span><span class="param-value brew-ratio">${value ?? fmt(null)}</span></div>`;
 }
 function brewDisplayNumber(brew) {
   const number = Number(brew?.display_number);
@@ -302,6 +307,7 @@ async function loadDetail(id) {
 }
 
 function renderDetail(b) {
+  const ratios = brewRatios(b);
   const hi = b.H_I ?? b.h_i ?? b['H/I'] ?? null;
   const h_i = hi === 'H' ? 'HOT' : hi === 'I' ? 'ICED' : null;
   const totalTime = currentPours.reduce((s, p) => s + (p.duration_s||0) + (p.wait_s||0), 0);
@@ -357,30 +363,18 @@ function renderDetail(b) {
         <div class="param-items">
           <div class="param-item"><span class="param-label">豆量</span><span class="param-value param-numeric">${fmt(b.bean_weight,' g')}</span></div>
           <div class="param-item"><span class="param-label">總注水量</span><span class="param-value param-numeric">${fmt(b.water_vol,' ml')}</span></div>
-          <div class="param-item param-item-ratio"><span class="param-label">粉水比</span><span class="param-value brew-ratio" title="注水量 ÷ 豆量；含冰比例另加冰塊重量，以水 1 ml 約為 1 g 估算">${brewRatioMarkup(b)}</span></div>
+          ${ratioCell('粉水比', ratios.water)}
+          <div class="param-item"><span class="param-label">水溫</span><span class="param-value param-numeric">${fmt(b.water_temp,' °C')}</span></div>
+          <div class="param-item"><span class="param-label">冰塊量</span><span class="param-value param-numeric">${fmt(b.ice_vol,' g')}</span></div>
+          ${ratios.total ? ratioCell('總粉水比', ratios.total) : ''}
         </div>
       </div>
       <div class="param-group">
-        <div class="param-group-title">條件與器具</div>
+        <div class="param-group-title">器具</div>
         <div class="param-items">
-          <div class="param-item"><span class="param-label">水溫</span><span class="param-value param-numeric">${fmt(b.water_temp,' °C')}</span></div>
-          <div class="param-item"><span class="param-label">研磨度</span><span class="param-value">${fmt(b.grind)}</span></div>
-          <div class="param-item"><span class="param-label">冰塊</span><span class="param-value param-numeric">${fmt(b.ice_vol,' g')}</span></div>
-          ${grindSummary(b.grinding)}
-          <div class="param-item detail-dripper">
-            <span class="param-label">濾杯</span>
-            <span class="param-value" id="detail-dripper-label">${escAttr(brewDripperLabel(b))}</span>
-            <button type="button" class="notes-edit-btn" id="detail-dripper-edit" onclick="openBrewDripperEditor(this)">${b.dripper_id ? '更換濾杯' : '補記濾杯'}</button>
-          <form class="form-field" id="detail-dripper-form" onsubmit="saveBrewDripper(event)" hidden>
-            <label for="detail-dripper-select">使用濾杯</label>
-            <select id="detail-dripper-select"></select>
-            <div class="bean-edit-btns">
-              <button class="bean-save-btn" id="detail-dripper-save">儲存</button>
-              <button type="button" class="bean-edit-cancel-btn" onclick="closeBrewDripperEditor(this.form)">取消</button>
-            </div>
-          </form>
-            <div class="bean-edit-error" id="detail-dripper-error" role="status"></div>
-          </div>
+          ${grindSummary(b.grinding, b.grind)}
+          <div class="param-item"><span class="param-label">濾杯</span><span class="param-value">${escAttr(brewDripperLabel(b))}</span></div>
+          ${grindDetails(b.grinding)}
         </div>
       </div>
     </div>
@@ -674,7 +668,7 @@ async function submitBrew() {
   const btn = document.getElementById('submit-btn');
   const errEl = document.getElementById('form-error');
   errEl.innerHTML = '';
-  if (fieldNode('grind-fields').hidden) { errEl.textContent = '研磨設定載入中'; return; }
+  if (machinesLoading && sourceMode === 'self') { errEl.textContent = '研磨設定載入中'; return; }
   if (!beansReady) {
     errEl.textContent = '豆款尚未載入';
     return;
@@ -917,20 +911,43 @@ function fillDripperSelect(select, items, selectedId) {
 
 async function loadBrewOptions(source = {}) {
   const revision = formRevision;
+  const preserve = Boolean(source.grinding || source.grind != null || editingBrewId !== null);
   beanOptions = [];
-  fieldNode('grind-fields').hidden = true;
+  beanProfiles = [];
+  grindingTouched = false;
+  fieldNode('grind-fields').oninput = () => { grindingTouched = true; };
+  fieldNode('profile-label').hidden = true;
+
+  // Render the snapshot before any network response. Only hydrate dependent controls later.
+  const machineLoad = loadFormMachines(revision);
+  if (preserve) renderGrinding(source.grinding, source.grind);
+  else applyProfile('');
   await Promise.all([
-    loadBeansIntoSelect(source.bean_id, revision),
+    machineLoad,
     loadDrippersIntoBrew(source.dripper_id, revision),
-    readMachines().catch(error => {
-      if (revision === formRevision && error.message === '資料庫需更新至 V008') machineError = '需更新至 V008';
+    loadBeansIntoSelect(source.bean_id, revision).then(() => {
+      if (revision !== formRevision || !beansReady) return;
+      const usePreset = !preserve && !grindingTouched && source.bean_id != null;
+      populateProfiles(usePreset);
+      if (usePreset && beanProfiles.length) applyProfile(0);
     }),
   ]);
+}
+
+async function loadFormMachines(revision) {
+  machinesLoading = true;
+  try {
+    if (!await readMachines()) return;
+  } catch (error) {
+    if (revision !== formRevision) return;
+    if (error.message === '資料庫需更新至 V008') machineError = '需更新至 V008';
+  }
   if (revision !== formRevision) return;
-  const sameBean = (Number(fieldNode('f-beans').value) || null) === (source.bean_id ?? null);
-  const preserve = source.grinding || source.grind != null || editingBrewId !== null;
-  selectBeanProfile(sameBean && preserve ? source : null);
-  fieldNode('grind-fields').hidden = false;
+  machinesLoading = false;
+  if (sourceMode !== 'self') return;
+  const selected = machineOptions[fieldNode('f-machine').value];
+  fillMachineOptions(useDefaultMachine ? machines[0] : selected);
+  updateQuickMachine();
 }
 
 async function loadDrippersIntoBrew(selectedId, revision) {
@@ -953,66 +970,6 @@ async function loadDrippersIntoBrew(selectedId, revision) {
       status.innerHTML = '<button type="button" class="notes-edit-btn">重新載入濾杯</button>';
       status.firstElementChild.onclick = () => loadDrippersIntoBrew(selectedId, revision);
     }
-  }
-}
-
-async function openBrewDripperEditor(button) {
-  const brew = currentBrew;
-  const form = document.getElementById('detail-dripper-form');
-  const select = document.getElementById('detail-dripper-select');
-  const error = document.getElementById('detail-dripper-error');
-  button.disabled = true;
-  error.textContent = '';
-  try {
-    const items = await dripperRequest('/drippers');
-    if (currentBrew !== brew || !form.isConnected) return;
-    fillDripperSelect(select, items, brew.dripper_id);
-    button.hidden = true;
-    form.hidden = false;
-    select.focus();
-  } catch (e) {
-    error.textContent = `濾杯載入失敗：${e.message}`;
-  } finally {
-    button.disabled = false;
-  }
-}
-
-function closeBrewDripperEditor(form) {
-  if (document.getElementById('detail-dripper-save').disabled) return;
-  form.hidden = true;
-  const button = document.getElementById('detail-dripper-edit');
-  button.hidden = false;
-  button.focus();
-  document.getElementById('detail-dripper-error').textContent = '';
-}
-
-async function saveBrewDripper(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const brew = currentBrew;
-  const select = document.getElementById('detail-dripper-select');
-  const save = document.getElementById('detail-dripper-save');
-  const error = document.getElementById('detail-dripper-error');
-  if (save.disabled) return;
-  const id = Number(select.value) || null;
-  const { name = null, material = null } = select.selectedOptions[0].dataset;
-  save.disabled = true;
-  select.disabled = true;
-  error.textContent = '';
-  try {
-    const saved = await dripperRequest(`/brews/${brew.id}/dripper`, 'PATCH', { dripper_id: id });
-    if (currentBrew !== brew || !form.isConnected) return;
-    Object.assign(brew, { dripper_id: id, dripper_name: name, dripper_material: material || null });
-    document.getElementById('detail-dripper-label').textContent = brewDripperLabel(brew);
-    document.getElementById('detail-dripper-edit').textContent = id ? '更換濾杯' : '補記濾杯';
-    save.disabled = false;
-    closeBrewDripperEditor(form);
-    showToast(saved.synced_count ? `✓ 濾杯已更新，已同步 ${saved.synced_count} 筆沿用紀錄` : '✓ 濾杯已更新');
-  } catch (e) {
-    error.textContent = e.message;
-  } finally {
-    save.disabled = false;
-    select.disabled = false;
   }
 }
 
@@ -1430,15 +1387,32 @@ function timerDone() {
 // Grinding profiles are suggestions. Only a snapshot is stored on each brew.
 const fieldNode = id => document.getElementById(id);
 let machineError = '';
+let grindingTouched = false, machinesLoading = false, useDefaultMachine = false;
 let machines = [], machineRevision = 0, machineRequest = 0, machinesReady = false;
 let profileLabel = '', beanOptions = [], sourceMode = null, machineOptions = [], beanProfiles = [];
 const sourceNames = {self:'自己磨',shop:'商家代磨',other:'其他'};
-function grindSummary(g) {
+function grindSummary(g, raw) {
+  const m = g?.grinder;
+  const source = g?.source === 'self' ? m?.name || m?.model || sourceNames.self
+    : [sourceNames[g?.source], g?.shop].filter(Boolean).join(' · ');
+  const setting = String(raw ?? '').trim();
+  const unit = m?.unit?.trim();
+  const suffix = unit && /^\d+(?:\.\d+)*$/.test(setting) ? ' ' + unit : '';
+  return `<div class="param-item"><span class="param-label">研磨設定</span><span class="param-value param-numeric">${setting ? fmt(setting, suffix) : fmt(g?.degree || null)}</span></div>
+          <div class="param-item"><span class="param-label">研磨來源</span><span class="param-value">${escAttr(source) || fmt(null)}</span></div>`;
+}
+function grindDetails(g) {
   if (!g) return '';
   const m = g.grinder;
-  const title = [sourceNames[g.source],g.label,m?.name,m?.model,g.shop,g.degree,g.note].filter(Boolean).join(' · ');
-  const detail = m && [m.unit, m.direction==='coarser'?'數字越大越粗':m.direction==='finer'?'數字越大越細':'',m.burr,m.zero,m.note].filter(Boolean).join(' · ');
-  return '<div class="grind-summary">'+escAttr(title)+(detail?'<details><summary>磨豆機設定</summary>'+escAttr(detail)+'</details>':'')+'</div>';
+  const direction = m?.direction === 'coarser' ? '數字越大越粗' : m?.direction === 'finer' ? '數字越大越細' : '';
+  const fields = [
+    ['分裝名稱', g.label], ['型號', m?.model], ['刻度方向', direction],
+    ['刀盤', m?.burr], ['歸零點', m?.zero], ['器材備註', m?.note],
+    ['主觀粗細', g.degree], ['研磨備註', g.note],
+  ].filter(([, value]) => value);
+  if (!fields.length) return '';
+  return `<details class="grind-summary"><summary>研磨詳細</summary><dl>${fields.map(([label, value]) =>
+    `<dt>${label}</dt><dd>${escAttr(value)}</dd>`).join('')}</dl></details>`;
 }
 async function readMachines() {
   const request = ++machineRequest;
@@ -1516,7 +1490,10 @@ function editMachine(index=-1) {
     submit.disabled = true;
     try {
       await writeMachines(next);
-      if (fieldNode('view-add').classList.contains('active')) fillMachineOptions(item);
+      if (fieldNode('view-add').classList.contains('active')) {
+        grindingTouched = true;
+        fillMachineOptions(item);
+      }
       dialog.close();
     } catch(e) { form.querySelector('[role=status]').textContent = e.message; }
     finally { submit.disabled = false; }
@@ -1528,8 +1505,8 @@ function fillMachineOptions(saved) {
   let selected = saved ? machines.findIndex(m=>JSON.stringify(m)===JSON.stringify(saved)) : -1;
   if (saved && selected<0) selected = machineOptions.push(saved)-1;
   const sel = fieldNode('f-machine');
-  const placeholder = !machinesReady ? (machineError || '載入失敗') : machines.length ? '未指定' : '尚無磨豆機';
-  sel.disabled = !machinesReady && !saved;
+  const placeholder = machinesLoading ? '載入中…' : !machinesReady ? (machineError || '載入失敗') : machines.length ? '未指定' : '尚無磨豆機';
+  sel.disabled = machinesLoading || (!machinesReady && !saved);
   sel.innerHTML = '<option value="-1">'+escAttr(placeholder)+'</option>'+machineOptions.map((m,i)=>
     `<option value="${i}">${escAttr(m.name)}${i>=machines.length?'（原紀錄）':i===0?'（常用）':''}</option>`).join('');
   sel.value = String(selected);
@@ -1539,12 +1516,18 @@ function changeMachine() {
   fieldNode('f-grind').value='';
   fillMachineOptions(machineOptions[fieldNode('f-machine').value]);
 }
-function renderGrinding(g,setting) {
+function updateQuickMachine() {
+  const button = fieldNode('quick-machine');
+  button.hidden = sourceMode !== 'self' || (!machinesReady && !machinesLoading);
+  button.disabled = !machinesReady;
+}
+function renderGrinding(g,setting, defaultMachine = false) {
+  useDefaultMachine = defaultMachine;
   profileLabel = g?.label || '';
   sourceMode = g?.source || null;
   for (const mode of Object.keys(sourceNames)) fieldNode('g-'+mode).checked = sourceMode===mode;
   fieldNode('machine-label').hidden = sourceMode!=='self';
-  fieldNode('quick-machine').hidden = sourceMode!=='self' || !machinesReady;
+  updateQuickMachine();
   fieldNode('shop-label').hidden = sourceMode!=='shop';
   fillMachineOptions(g?.grinder);
   fieldNode('f-shop').value = g?.shop || '';
@@ -1564,26 +1547,29 @@ function readGrinding() {
   return g;
 }
 function changeSource(source) {
+  grindingTouched = true;
   const select = fieldNode('f-profile');
   select.value = '';
   if (select.options?.length) select.options[0].textContent = '本次自訂';
-  renderGrinding({source,grinder:source==='self'?machines[0]:null},sourceMode?null:fieldNode('f-grind').value);
+  renderGrinding({source,grinder:source==='self'?machines[0]:null},sourceMode?null:fieldNode('f-grind').value, source==='self');
 }
 function applyProfile(index) {
   const p = beanProfiles[index];
-  renderGrinding(p?.source==='shop'?p:{source:'self',label:p?.label,grinder:machines[0]},p?.setting);
+  renderGrinding(p?.source==='shop'?p:{source:'self',label:p?.label,grinder:machines[0]},p?.setting, p?.source !== 'shop');
 }
-function selectBeanProfile(saved=null) {
+function selectBeanProfile() {
+  populateProfiles(true);
+  applyProfile(fieldNode('f-profile').value);
+}
+function populateProfiles(usePreset) {
   const bean = beanOptions.find(b=>b.id===Number(fieldNode('f-beans').value));
   beanProfiles = bean?.details?.profiles || [];
   fieldNode('profile-label').hidden = !beanProfiles.length;
   const sel = fieldNode('f-profile');
   sel.innerHTML = '<option value="">本次自訂</option>'+beanProfiles.map((p,i)=>
     `<option value="${i}">${escAttr([p.label,p.shop || sourceNames[p.source],p.setting].filter(Boolean).join(' · '))}${i===0?'（預設）':''}</option>`).join('');
-  sel.value = saved || !beanProfiles.length ? '' : '0';
-  if (saved?.grinding?.label && sel.options?.length) sel.options[0].textContent = saved.grinding.label+'（原紀錄）';
-  if (saved) renderGrinding(saved.grinding,saved.grind);
-  else applyProfile(sel.value);
+  sel.value = usePreset && beanProfiles.length ? '0' : '';
+  if (!usePreset && profileLabel && sel.options?.length) sel.options[0].textContent = profileLabel+'（原紀錄）';
 }
 
 window.coffeeAuth.start(loadList);

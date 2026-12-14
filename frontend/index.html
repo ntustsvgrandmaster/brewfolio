@@ -49,9 +49,7 @@
   }
   .header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .header-actions .manage-btn { background: var(--ink-light); }
-  #detail-dripper-form[hidden], #dripper-cancel[hidden] { display: none; }
-  .detail-dripper { min-width: 0; overflow-wrap: anywhere; }
-  #detail-dripper-form { max-width: 320px; }
+  #dripper-cancel[hidden] { display: none; }
   .add-btn {
     font-family: 'IBM Plex Mono', monospace;
     font-size: 0.7rem;
@@ -184,46 +182,34 @@
     font-size: 0.62rem; letter-spacing: 0.2em; text-transform: uppercase;
     color: var(--ink-faint); margin-bottom: 16px;
   }
+  .detail-section.accent-border { container: parameters / inline-size; }
   .param-group {
-    display: grid; grid-template-columns: 6.5rem minmax(0, 1fr);
-    gap: 1.5rem; padding: 20px 0;
+    display: grid; grid-template-columns: var(--col-id) minmax(0, 1fr);
+    gap: var(--space-4); padding-block: var(--space-3);
   }
-  .param-group + .param-group { border-top: 1px dashed var(--rule); }
+  .param-group + .param-group { border-top: var(--border) dashed var(--rule); }
   .param-group:last-child { padding-bottom: 0; }
-  .param-group-title { font-size: 0.75rem; color: var(--ink-light); }
+  .param-group-title { font-size: var(--fs-control); color: var(--text-header); }
   .param-items {
-    display: grid; grid-template-columns: repeat(auto-fit, 9.5rem);
-    align-items: start; gap: 20px 1.5rem; min-width: 0;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: start; gap: var(--space-3) var(--space-4);
   }
-  .param-item { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-  .param-item .param-label { margin-bottom: 0; }
-  .param-item .param-value { overflow-wrap: anywhere; min-width: 0; }
-  .param-numeric { white-space: nowrap; }
-  .param-item .param-unit { margin-left: 0.3rem; font-size: 0.75rem; color: var(--ink-faint); }
-  .brew-ratio { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-  .brew-ratio > span { font-size: 1.25rem; font-weight: 600; line-height: 1.4; white-space: nowrap; }
-  .ratio-secondary { font-size: 0.75rem; font-weight: 400; color: var(--ink-faint); white-space: nowrap; }
-  .detail-dripper {
-    grid-column: 1 / -1; display: grid;
-    grid-template-columns: minmax(0, 1fr) max-content; gap: 6px 16px; align-items: start;
+  .param-item { display: flex; flex-direction: column; gap: var(--gap-label); min-width: 0; }
+  .param-label { font-size: var(--fs-label); letter-spacing: var(--ls-label); color: var(--text-label); }
+  .param-value { font-size: var(--fs-body); color: var(--text-body); overflow-wrap: anywhere; line-height: var(--lh-record); }
+  .param-numeric, .brew-ratio {
+    font: 500 var(--fs-value)/var(--lh-record) var(--font-number); color: var(--text-strong);
   }
-  .detail-dripper > .param-label { grid-column: 1 / -1; }
-  #detail-dripper-label { grid-column: 1; grid-row: 2; }
-  .detail-dripper .notes-edit-btn { grid-column: 2; grid-row: 2; margin-top: 0; font-size: 0.75rem; padding: 5px 10px; white-space: nowrap; }
-  .detail-dripper form, .detail-dripper .bean-edit-error { grid-column: 1 / -1; }
-  .detail-dripper .bean-edit-error:empty { display: none; }
-  @media (max-width: 640px) {
-    .param-group { grid-template-columns: 5.5rem minmax(0, 1fr); gap: 0.75rem; padding: 18px 0; }
-    .detail-section.accent-border { padding: 20px 14px; }
-    .param-items { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 12px; }
-    .param-item-ratio { grid-column: 1 / -1; }
+  .brew-ratio { color: var(--accent); font-weight: 600; font-size: calc(var(--fs-value) + var(--space-1)); }
+  @container parameters (width < 640px) {
+    .param-group { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+    .param-items { column-gap: var(--space-2); }
   }
-  .param-label {
-    font-size: 0.62rem; letter-spacing: 0.12em; text-transform: uppercase;
-    color: var(--ink-faint); margin-bottom: 4px;
+  @container parameters (width < 300px) {
+    .param-items { column-gap: var(--space-1); }
+    .brew-ratio { font-size: var(--fs-value); }
   }
-  .param-value { font-size: 1.05rem; font-weight: 500; color: var(--ink); }
-  .param-unit { font-size: 0.7rem; color: var(--ink-light); margin-left: 2px; }
+  .param-unit { font-size: var(--fs-label); color: var(--text-body); margin-left: var(--space-1); }
 
   /* ── Pours ── */
   .pours-toggle { display: flex; gap: 0; margin-bottom: 16px; }
@@ -677,7 +663,10 @@
   .setup-hint { font-size:var(--fs-label); line-height:var(--lh-record); color:var(--text-body); }
   .grind-fields .temperature-segments { height:var(--control-h-touch); margin-block:var(--space-2); }
   .grind-fields [hidden], .setup-dialog [hidden] { display:none; }
-  .grind-summary { grid-column:1/-1; overflow-wrap:anywhere; white-space:pre-wrap; }
+  .grind-summary { grid-column: 1/-1; overflow-wrap: anywhere; font-size: var(--fs-control); color: var(--text-body); }
+  .grind-summary summary { cursor: pointer; min-height: var(--control-h-touch); line-height: var(--control-h-touch); }
+  .grind-summary dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2) var(--space-3); }
+  .grind-summary dd { white-space: pre-wrap; }
   @container (width < 640px) {
     .setup-grid, .setup-dialog .bean-edit-grid {grid-template-columns:minmax(0,1fr);}
   }

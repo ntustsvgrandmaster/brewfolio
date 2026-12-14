@@ -105,5 +105,26 @@
     hot.click();
     if (ice.value !== '0' || !hot.checked || iced.checked) errors.push({width,reason:'hot ice reset'});
   }
+  setView('view-detail');
+  for (const ice_vol of [0, 90]) {
+    renderDetail({id:42, bean_weight:15,water_vol:200,water_temp:93,ice_vol,
+      H_I:ice_vol?'I':'H',grind:'2.1.0',dripper_name:'V60'.repeat(24),
+      grinding:{source:'self',grinder:{name:'手磨'.repeat(24)},note:'test'.repeat(60)}});
+    const card = document.querySelector('#view-detail .detail-section.accent-border');
+    card.querySelector('details').open = true;
+    const [,recipe,gear] = card.querySelectorAll('.param-items');
+    for (const width of [1440,1200,1140,1139,1024,800,640,639,375,320]) {
+      host.style.width = width+'px';
+      const cells = [...recipe.children].map(box);
+      if (cells.length !== (ice_vol ? 6 : 5) || cells[0].y !== cells[2].y ||
+          cells[3].y <= cells[0].y || cells.some((c,i)=>Math.abs(c.x-cells[i%3].x)>1) ||
+          [...gear.children].slice(0,3).some((el,i)=>Math.abs(box(el).x-cells[i].x)>1)) {
+        errors.push({width,ice_vol,reason:'recipe or equipment column alignment'});
+      }
+      if ([card,...card.querySelectorAll('.param-items,.param-value,.grind-summary')].some(el=>el.scrollWidth>el.clientWidth+1)) {
+        errors.push({width,ice_vol,reason:'detail overflow'});
+      }
+    }
+  }
   const pre=document.createElement('pre');pre.id='breakpoint-report';pre.textContent=JSON.stringify({results,production,frames,errors});document.body.append(pre);
 })().catch(e => {const pre=document.createElement('pre');pre.id='breakpoint-report';pre.textContent=JSON.stringify({error:String(e),stack:e.stack});document.body.append(pre)});

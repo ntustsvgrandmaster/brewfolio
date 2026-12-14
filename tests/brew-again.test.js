@@ -94,41 +94,49 @@ test('移除來源不清除配方，載入失敗不允許儲存', async () => {
   assert.match(f.get('form-error').textContent, /豆款尚未載入/);
 });
 
-test('舊紀錄可以補記或清除濾杯，詳情與再煮一杯使用更新後的值', async () => {
+test('濾杯統一透過編輯紀錄補記與清除，再煮沿用更新後的值', async () => {
   const f = frontend();
-  const form = f.get('detail-dripper-form');
-  f.run("currentBrew = { id: 42, bean_id: 3, H_I: 'H' }; renderDetail(currentBrew);");
-  assert.match(f.get('detail-content').innerHTML, /補記濾杯/);
-  await f.run("openBrewDripperEditor(document.getElementById('detail-dripper-edit'))");
-  assert.equal(form.hidden, false);
-  const loadOptions = f.context.fetch;
-  const select = f.get('detail-dripper-select');
+  const load = f.context.fetch;
   const saved = [];
+  f.run("currentBrew = { id:42, bean_id:3, H_I:'H' }; renderDetail(currentBrew); loadDetail = async () => {};");
+  const html = f.get('detail-content').innerHTML;
+  assert.doesNotMatch(html, /補記濾杯|更換濾杯|detail-dripper-form/);
+  assert.match(html, /編輯紀錄/);
   f.context.fetch = async (url, options) => {
-    assert.equal(url, '/api/brews/42/dripper');
-    assert.equal(options.method, 'PATCH');
-    saved.push(JSON.parse(options.body).dripper_id);
-    return { ok: true, json: async () => ({ ok: true }) };
+    if (options?.method !== 'PUT') return load(url, options);
+    assert.equal(url, '/api/brews/42');
+    const id = JSON.parse(options.body).brew.dripper_id;
+    saved.push(id);
+    f.run(`currentBrew.dripper_id = ${id}`);
+    return {ok:true,json:async()=>({id:42})};
   };
-  select.value = '8';
-  select.selectedOptions = [{ dataset: { name: 'Hario Switch', material: '陶瓷' } }];
-  await f.run("saveBrewDripper({ preventDefault() {}, currentTarget: document.getElementById('detail-dripper-form') })");
-  assert.equal(form.hidden, true);
-  assert.equal(f.get('detail-dripper-label').textContent, 'Hario Switch（陶瓷）');
-  f.context.fetch = loadOptions;
-  await f.run('brewAgain()');
-  assert.equal(f.get('f-dripper').value, '8');
-  await f.run("openBrewDripperEditor(document.getElementById('detail-dripper-edit'))");
-  assert.equal(select.value, '8');
-  f.context.fetch = async (url, options) => {
-    saved.push(JSON.parse(options.body).dripper_id);
-    return { ok: true, json: async () => ({ ok: true }) };
+  for (const id of ['8','']) {
+    await f.run('editBrew()');
+    f.get('f-dripper').value = id;
+    await f.run('submitBrew()');
+    await f.run('brewAgain()');
+    assert.equal(f.get('f-dripper').value, id);
+  }
+  assert.deepEqual(saved,[8,null]);
+});
+
+test('配方與器具三欄順序固定，研磨設定醒目且進階資料收合', () => {
+  const f = frontend();
+  const render = (grind, grinding) => {
+    f.context.record = {id:1,grind,grinding,bean_weight:15,water_vol:150,ice_vol:90,dripper_name:'V60'};
+    f.run('renderDetail(record)');
+    return f.get('detail-content').innerHTML;
   };
-  select.value = '';
-  select.selectedOptions = [{ dataset: {} }];
-  await f.run("saveBrewDripper({ preventDefault() {}, currentTarget: document.getElementById('detail-dripper-form') })");
-  assert.equal(f.get('detail-dripper-label').textContent, '未記錄');
-  assert.deepEqual(saved, [8, null]);
+  const html = render('24',{source:'self',grinder:{name:'C40',unit:'格',burr:'原廠'},note:'<script>'});
+  assert.deepEqual([...html.matchAll(/class="param-label">([^<]+)/g)].map(m=>m[1]),
+    ['處理法','烘焙度','豆量','總注水量','粉水比','水溫','冰塊量','總粉水比','研磨設定','研磨來源','濾杯']);
+  assert.match(html,/param-numeric">24<span class="param-unit"> 格/);
+  assert.match(html,/C40[\s\S]*V60[\s\S]*<details class="grind-summary"><summary>研磨詳細/);
+  assert.match(html,/&lt;script&gt;/);
+  assert.match(render('手沖用',{source:'shop',shop:'A店'}),/手沖用[\s\S]*商家代磨 · A店/);
+  assert.match(render(null,{source:'other',degree:'中細'}),/param-numeric">中細/);
+  assert.match(render(0,null),/param-numeric">0</);
+  assert.doesNotMatch(render(null,null),/研磨詳細/);
 });
 
 test('從詳情列出同豆款的全部沖煮與筆數，清除後回到全部豆款', async () => {
@@ -536,19 +544,20 @@ test('詳情由既有粉水量計算比例，含冰僅在冰量大於零時顯�
   let html = render({});
   assert.match(html, /粉水比/);
   assert.match(html, />1:17<\/span>/);
-  assert.doesNotMatch(html, /class="ratio-secondary"/);
+  assert.doesNotMatch(html, /總粉水比/);
   html = render({ bean_weight: '15', water_vol: '200', ice_vol: '100' });
   assert.match(html, />1:13\.3<\/span>/);
-  assert.match(html, /總 1:20/);
+  assert.match(html, /總粉水比<\/span><span class="param-value brew-ratio">1:20<\/span>/);
   for (const ice_vol of [null, undefined, '', -1, 'invalid']) {
-    assert.doesNotMatch(render({ ice_vol }), /class="ratio-secondary"/);
+    assert.doesNotMatch(render({ ice_vol }), /總粉水比/);
   }
   for (const invalid of [null, undefined, '', ' ', 0, -1, 'invalid', Infinity]) {
     for (const key of ['bean_weight', 'water_vol']) {
       f.context.ratioBrew = { bean_weight: 25, water_vol: 425, ice_vol: 100, [key]: invalid };
-      const ratio = f.run('brewRatioMarkup(ratioBrew)');
-      assert.doesNotMatch(ratio, /1:|NaN|Infinity/);
-      assert.match(ratio, /—/);
+      const ratios = f.run('brewRatios(ratioBrew)');
+      assert.equal(ratios.water, null);
+      assert.equal(ratios.total, null);
+      assert.match(render(f.context.ratioBrew), /粉水比<\/span><span class="param-value brew-ratio"><span[^>]*>—/);
     }
   }
 });
@@ -812,4 +821,42 @@ test('新增與再煮只在開啟時抽備註提示，編輯保留原文', async
   await f.run('editBrew()');
   assert.equal(notes.placeholder, '');
   assert.equal(notes.value, '原心得');
+});
+
+test('新增時立即顯示研磨來源，磨豆機先回來只更新清單，不等濾杯或覆蓋刻度', async () => {
+  const f = frontend();
+  const pending = new Map();
+  f.context.fetch = url => new Promise(resolve => pending.set(url, data => resolve({ok:true,json:async()=>data})));
+  const opened = f.run('showAdd()');
+  assert.equal(pending.size,3);
+  assert.equal(f.get('grind-fields').hidden,false);
+  assert.equal(f.get('g-self').checked,true);
+  assert.equal(f.get('f-machine').disabled,true);
+  f.get('f-grind').value='2.1.0';
+  f.get('grind-fields').oninput();
+  pending.get('/api/grinders')({revision:1,items:[{id:'home',name:'手磨'}]});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.run('readGrinding().grinder.id'),'home');
+  assert.equal(f.get('f-machine').disabled,false);
+  pending.get('/api/drippers')([]);
+  pending.get('/api/beans')([]);
+  await opened;
+  assert.equal(f.get('f-grind').value,'2.1.0');
+});
+
+test('編輯立即顯示原杯研磨資料，慢回應不可覆蓋使用者切換的來源', async () => {
+  const f=frontend();
+  const pending = [];
+  f.context.fetch = url => new Promise(resolve=>pending.push(()=>resolve({ok:true,json:async()=>
+    url.endsWith('/grinders') ? {revision:1,items:[{id:'new',name:'常用'}]} :
+    url.endsWith('/beans') ? [{id:3,details:{profiles:[{source:'shop',shop:'預設'}]}}] : []})));
+  const opened=f.run("currentBrew={id:42,bean_id:3,H_I:'H',grind:'24',grinding:{source:'self',grinder:{id:'old',name:'原機'}}}; editBrew()");
+  assert.equal(f.run('readGrinding().grinder.id'),'old');
+  assert.equal(f.get('f-grind').value,'24');
+  f.run("changeSource('shop')");
+  f.get('f-shop').value='另一家';
+  pending.reverse().forEach(resolve=>resolve());
+  await opened;
+  assert.equal(f.run('readGrinding().source'),'shop');
+  assert.equal(f.run('readGrinding().shop'),'另一家');
 });
