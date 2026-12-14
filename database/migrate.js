@@ -55,6 +55,15 @@ async function v007AdditionExists(conn, sql) {
   }
   return false;
 }
+async function v008Exists(conn, sql) {
+  const match = /^ALTER TABLE (\w+) (?:ADD COLUMN |CHANGE COLUMN grind )(\w+) (\S+)/i.exec(sql);
+  if (!match) return false;
+  const [,table,column,type] = match;
+  const [rows] = await conn.query('SELECT COLUMN_TYPE AS kind, IS_NULLABLE AS nullable FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?', [table,column]);
+  if (!rows.length) return false;
+  if (rows[0].kind.toLowerCase() !== type.toLowerCase() || rows[0].nullable !== 'YES') throw schemaMismatch();
+  return true;
+}
 function migrations() {
   return fs.readdirSync(directory).filter(name => /^V\d+__.+\.sql$/.test(name)).sort().map(name => ({
     version: name.split('__')[0], description: name.split('__')[1].replace(/\.sql$/, '').replaceAll('_', ' '),
@@ -75,6 +84,7 @@ async function migrate(conn, statusOnly = false) {
     for (const [index, sql] of statements.entries()) {
       try {
         if (migration.version === 'V005' && await v005AdditionExists(conn, sql)) continue;
+        if (migration.version === 'V008' && await v008Exists(conn, sql)) continue;
         if (migration.version === 'V007' && await v007AdditionExists(conn, sql)) continue;
         await conn.query(sql);
       } catch (error) {

@@ -1,4 +1,5 @@
 const { allocateBrewNumber } = require('./brew-numbering');
+const profiles = require('./grinding');
 const express = require('express');
 const path = require('path');
 const mysql = require('mysql2/promise');
@@ -29,6 +30,15 @@ if (env.MCP_ENABLED && !['true','false'].includes(env.MCP_ENABLED)) throw new Er
 if (env.MCP_ENABLED === 'true') {
   if (!env.APP_ORIGIN) throw new Error('MCP OAuth requires APP_ORIGIN');
   require('../mcp/oauth').createOAuthProvider(pool, env).install(app);
+}
+
+// Fall back only for the specific V008 column, never for connection failures.
+function missingColumn(err, name) {
+  return (err.code === 'ER_BAD_FIELD_ERROR' || err.errno === 1054)
+    && (err.sqlMessage || err.message || '').split("'")[1]?.split('.').pop() === name;
+}
+function migrationRequired(res) {
+  return res.status(503).json({code:'V008_REQUIRED',error:'資料庫需更新至 V008'});
 }
 
 async function ownedDripper(conn, id, ownerId) {
@@ -90,8 +100,7 @@ app.get('/api/brews', async (req, res) => {
 app.get('/api/brews/:id', async (req, res) => {
   if (!validPathId(req.params.id)) return res.status(400).json({ error: 'ID 必須是正整數' });
   try {
-    const [[brew]] = await pool.query(
-      `SELECT b.id, b.display_number, b.brewed_at,
+    const detailSql = `SELECT b.id, b.display_number, b.brewed_at,
               b.bean_id, b.source_brew_id, source.display_number AS source_display_number, b.dripper_id,
               d.name AS dripper_name, d.material AS dripper_material,
               IF(b.bean_id IS NOT NULL AND mb.id IS NOT NULL, mb.beans_name, b.beans_name) AS beans_name,
@@ -102,22 +111,28 @@ app.get('/api/brews/:id', async (req, res) => {
                 IF(b.bean_id IS NOT NULL AND mb.id IS NOT NULL, mb.process,    b.process),
                 IF(b.bean_id IS NOT NULL AND mb.id IS NOT NULL, mb.roast_level,b.roast_level)
               )) AS beans_display,
-              b.grind, b.H_I AS H_I, b.bean_weight,
+              b.grind, b.grinding, b.H_I AS H_I, b.bean_weight,
               b.water_vol, b.water_temp, b.ice_vol,
               b.sour, b.sweet, b.bitter, b.richness, b.aroma, b.notes, b.starred
        FROM brews b
        LEFT JOIN myBeans mb ON b.bean_id = mb.id AND mb.owner_id = b.owner_id
        LEFT JOIN drippers d ON b.dripper_id = d.id AND d.owner_id = b.owner_id
        LEFT JOIN brews source ON source.id = b.source_brew_id AND source.owner_id = b.owner_id
-       WHERE b.id = ? AND b.owner_id = ?`,
-      [req.params.id, req.user.id]
-    );
+       WHERE b.id = ? AND b.owner_id = ?`;
+    const args = [req.params.id, req.user.id];
+    let brew;
+    try {
+      [[brew]] = await pool.query(detailSql, args);
+    } catch (err) {
+      if (!missingColumn(err,'grinding')) throw err;
+      [[brew]] = await pool.query(detailSql.replace('b.grinding','NULL AS grinding'), args);
+    }
     if (!brew) return res.status(404).json({ error: 'Not found' });
     const [pours] = await pool.query(
       'SELECT * FROM pours WHERE brew_id = ? ORDER BY pour_order ASC',
       [req.params.id]
     );
-    res.json({ ...brew, pours });
+    res.json({ ...brew, grinding: JSON.parse(brew.grinding || 'null'), pours });
   } catch (err) { res.status(500).json({ error: '資料操作失敗，請稍後重試' }); }
 });
 
@@ -173,15 +188,18 @@ async function saveBrew(req, res, editing = false) {
       return res.status(400).json({ error: '濾杯不存在或無法使用' });
     }
 
+    const grinding = brew.grinding === undefined
+      ? existing?.grinding ?? null
+      : brew.grinding ? JSON.stringify(brew.grinding) : null;
     let brewId;
     let syncedCount = 0;
     if (editing) {
       await conn.query(
         `UPDATE brews SET bean_id = ?, beans_name = ?, process = ?, roast_level = ?,
-          grind = ?, H_I = ?, bean_weight = ?, water_vol = ?, water_temp = ?, ice_vol = ?,
+          grind = ?, grinding = ?, H_I = ?, bean_weight = ?, water_vol = ?, water_temp = ?, ice_vol = ?,
           sour = ?, sweet = ?, bitter = ?, richness = ?, aroma = ?, notes = ?, dripper_id = ?
           WHERE id = ? AND owner_id = ?`,
-        [brew.bean_id, beans_name, process, roast_level, brew.grind, brew.H_I, brew.bean_weight,
+        [brew.bean_id, beans_name, process, roast_level, brew.grind, grinding, brew.H_I, brew.bean_weight,
           brew.water_vol, brew.water_temp, brew.ice_vol, brew.sour, brew.sweet, brew.bitter,
           brew.richness, brew.aroma, brew.notes, brew.dripper_id, req.params.id, req.user.id]
       );
@@ -194,14 +212,14 @@ async function saveBrew(req, res, editing = false) {
       const [result] = await conn.query(
         `INSERT INTO brews
            (bean_id, beans_name, process, roast_level,
-            grind, H_I, bean_weight, water_vol, water_temp, ice_vol,
+            grind, grinding, H_I, bean_weight, water_vol, water_temp, ice_vol,
             sour, sweet, bitter, richness, aroma, notes, dripper_id, display_number, source_brew_id, owner_id)
          VALUES (?, ?, ?, ?,
-                 ?, ?, ?, ?, ?, ?,
+                 ?, ?, ?, ?, ?, ?, ?,
                  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           brew.bean_id, beans_name, process, roast_level,
-          brew.grind, brew.H_I, brew.bean_weight,
+          brew.grind, grinding, brew.H_I, brew.bean_weight,
           brew.water_vol, brew.water_temp, brew.ice_vol,
           brew.sour, brew.sweet, brew.bitter, brew.richness, brew.aroma,
           brew.notes || null, brew.dripper_id, displayNumber, sourceId, req.user.id,
@@ -221,6 +239,7 @@ async function saveBrew(req, res, editing = false) {
     res.json({ id: brewId, display_number: displayNumber, warnings, synced_count: syncedCount });
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
+    if (missingColumn(err,'grinding') || missingColumn(err,'grind')) return migrationRequired(res);
     if (err.code === 'BREW_NUMBER_MIGRATION_REQUIRED') {
       return res.status(503).json({ error: '紀錄編號功能需要先完成資料庫 migration' });
     }
@@ -331,10 +350,19 @@ app.delete('/api/brews/:id', async (req, res) => {
 // GET 所有豆款
 app.get('/api/beans', async (req, res) => {
   try {
-    const [rows] = await pool.query(
-      'SELECT id, beans_name, process, roast_level, is_finished FROM myBeans WHERE owner_id = ? ORDER BY is_finished ASC, beans_name ASC', [req.user.id]
-    );
-    res.json(rows);
+    let rows;
+    try {
+      [rows] = await pool.query(
+        'SELECT id, beans_name, process, roast_level, is_finished, details FROM myBeans WHERE owner_id = ? ORDER BY is_finished ASC, beans_name ASC', [req.user.id]
+      );
+    } catch (err) {
+      if (!missingColumn(err,'details')) throw err;
+      [rows] = await pool.query(
+        'SELECT id, beans_name, process, roast_level, is_finished FROM myBeans WHERE owner_id = ? ORDER BY is_finished ASC, beans_name ASC', [req.user.id]
+      );
+      return res.json(rows.map(row => ({...row, details_available:false})));
+    }
+    res.json(rows.map(row => ({...row, details: JSON.parse(row.details || 'null')})));
   } catch (err) { res.status(500).json({ error: '資料操作失敗，請稍後重試' }); }
 });
 
@@ -358,14 +386,19 @@ app.put('/api/beans/:id', async (req, res) => {
   const validated = validateBean(req.body);
   if (validated.error) return res.status(400).json({ error: validated.error });
   const { beans_name, process, roast_level } = validated.bean;
+  const details = req.body.details;
+  if (details !== undefined && !profiles.details(details)) return res.status(400).json({error:'豆款詳情格式錯誤，最多 20 組研磨設定'});
   try {
-    const [result] = await pool.query(
-      'UPDATE myBeans SET beans_name = ?, process = ?, roast_level = ? WHERE id = ? AND owner_id = ?',
-      [beans_name, process, roast_level, req.params.id, req.user.id]
-    );
+    const [result] = details === undefined
+      ? await pool.query('UPDATE myBeans SET beans_name = ?, process = ?, roast_level = ? WHERE id = ? AND owner_id = ?',
+          [beans_name, process, roast_level, req.params.id, req.user.id])
+      : await pool.query('UPDATE myBeans SET beans_name = ?, process = ?, roast_level = ?, details = ? WHERE id = ? AND owner_id = ?',
+          [beans_name, process, roast_level, JSON.stringify(details), req.params.id, req.user.id]);
     if (result.affectedRows === 0) return res.status(404).json({ error: 'Not found' });
     res.json({ ok: true });
-  } catch (err) { res.status(500).json({ error: '資料操作失敗，請稍後重試' }); }
+  } catch (err) {
+    if (missingColumn(err,'details')) return migrationRequired(res);
+    res.status(500).json({ error: '資料操作失敗，請稍後重試' }); }
 });
 
 // PATCH 用完狀態：保留豆款及所有歷史關聯
@@ -408,8 +441,31 @@ app.delete('/api/beans/:id', async (req, res) => {
   }
 });
 
-// ── Drippers ─────────────────────────────────────────────
+// The first grinder is the default. Compare revisions to prevent lost edits.
+app.get('/api/grinders', async (req,res) => {
+  try {
+    const [[row]] = await pool.query('SELECT grinders FROM users WHERE id = ?', [req.user.id]);
+    res.json(JSON.parse(row.grinders || '{"revision":0,"items":[]}'));
+  } catch (err) {
+    if (missingColumn(err,'grinders')) return migrationRequired(res);
+    res.status(500).json({error:'磨豆機載入失敗'}); }
+});
+app.put('/api/grinders', async (req,res) => {
+  const {items,revision} = req.body || {};
+  if (!profiles.machines(items) || !Number.isSafeInteger(revision) || revision < 0) return res.status(400).json({error:'磨豆機資料不正確或超過容量'});
+  const next = JSON.stringify({items,revision:revision+1});
+  if (Buffer.byteLength(next)>65535) return res.status(400).json({error:'磨豆機資料超過容量'});
+  try {
+    const [result] = await pool.query(`UPDATE users SET grinders = ? WHERE id = ?
+      AND COALESCE(CAST(JSON_EXTRACT(grinders, '$.revision') AS UNSIGNED), 0) = ?`, [next,req.user.id,revision]);
+    if (!result.affectedRows) return res.status(409).json({error:'資料已變更，請重新開啟磨豆機管理'});
+    res.json({items,revision:revision+1});
+  } catch (err) {
+    if (missingColumn(err,'grinders')) return migrationRequired(res);
+    res.status(500).json({error:'磨豆機儲存失敗'}); }
+});
 
+// ── Drippers ─────────────────────────────────────────────
 app.get('/api/drippers', async (req, res) => {
   try {
     const [rows] = await pool.query('SELECT id, name, material FROM drippers WHERE owner_id = ? ORDER BY name, material, id', [req.user.id]);

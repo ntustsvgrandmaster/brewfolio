@@ -419,9 +419,14 @@ test('再煮一杯後修改參數：API 寫入修改後的新紀錄與注水資�
   f.run(`currentBrew = ${JSON.stringify(original)}`);
   await f.run('brewAgain()');
 
+  assert.equal(f.get('f-hi-iced').checked, true);
+  f.run("setBrewTemperature('H')");
+  assert.equal(f.get('f-hi-hot').checked, true);
+  assert.equal(f.get('f-hi-iced').checked, false);
+  assert.equal(f.get('f-ice-vol').value, '0');
   // 模擬使用者修改表單，而非直接替換提交 payload。
   const edits = {
-    'f-beans':'7', 'f-dripper':'9', 'f-bean-weight':'18', 'f-grind':'2.5', 'f-hi':'H',
+    'f-beans':'7', 'f-dripper':'9', 'f-bean-weight':'18', 'f-grind':'2.5',
     'f-water-vol':'250', 'f-water-temp':'94', 'f-ice-vol':'0',
     'f-notes':'調整後比較甜',
     'pour-0-vol':'50', 'pour-0-dur':'12', 'pour-0-wait':'25',
@@ -449,7 +454,7 @@ test('再煮一杯後修改參數：API 寫入修改後的新紀錄與注水資�
   const insert = a.queries.find(q=>q.sql.includes('INSERT INTO brews'));
   const columns = insert.sql.match(/INSERT INTO brews\s*\(([^)]+)\)/)[1].split(',').map(s=>s.trim());
   const stored = Object.fromEntries(columns.map((column,i)=>[column,insert.params[i]]));
-  for (const [key,value] of Object.entries({bean_id:7,dripper_id:9,bean_weight:18,grind:2.5,H_I:'H',water_vol:250,
+  for (const [key,value] of Object.entries({bean_id:7,dripper_id:9,bean_weight:18,grind:'2.5',H_I:'H',water_vol:250,
     water_temp:94,ice_vol:0,notes:'調整後比較甜',sour:2,sweet:4,source_brew_id:42})) {
     assert.equal(stored[key],value,`新紀錄應保存修改後的 ${key}`);
   }
@@ -472,6 +477,13 @@ test('豆款介面標示用完狀態，保留補記選項，狀態切換送出 b
   assert.match(f.get('beans-list').innerHTML, /花香豆（已用完）/);
   assert.match(f.get('beans-list').innerHTML, /標示仍有豆子/);
   assert.match(f.get('beans-list').innerHTML, /標示已用完/);
+  const dialogs = f.get('beans-list').innerHTML.match(/<dialog[^>]*>[\s\S]*?<\/dialog>/g);
+  assert.equal(dialogs.length, 2);
+  for (const dialog of dialogs) {
+    assert.match(dialog, /class="bean-dialog-heading">\s*<h2[^>]*>豆款詳情<\/h2>\s*<button[^>]*>標示/);
+    const footer = dialog.split('class="bean-dialog-footer setup-block">')[1];
+    assert.deepEqual([...footer.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map(m=>m[1]), ['刪除','取消','儲存']);
+  }
   await f.run('loadBeansIntoSelect(3)');
   assert.match(f.get('f-beans').innerHTML, /花香豆（已用完）/);
   assert.equal(f.get('f-beans').value, '3');
@@ -706,4 +718,80 @@ test('畫面與沿用提示顯示個人編號，內部載入與來源關聯仍�
   assert.match(f.get('brew-source-label').textContent, /沿用紀錄 #3/);
   f.run('currentBrew.display_number = null');
   assert.equal(f.run('brewDisplayNumber(currentBrew)'), '—');
+});
+
+test('同豆多組代磨、原豆與其他切換，不混入前一組設定', async () => {
+  const f=frontend();
+  const profiles=[{source:'shop',label:'第一包',shop:'A',setting:'手沖用'},{source:'shop',shop:'B',setting:'2.1.0'},{source:'self'}];
+  f.context.fetch=async url=>({ok:true,json:async()=>url.endsWith('/beans')?[{id:3,details:{profiles}}]:
+    url.endsWith('/grinders')?{revision:2,items:[{id:'a',name:'家裡',direction:'unknown'}]}:[]});
+  await f.run('showAdd()');
+  f.get('f-beans').value='3';
+  f.run('selectBeanProfile()');
+  assert.equal(f.run('readGrinding().shop'),'A');
+  assert.equal(f.run('readGrinding().label'),'第一包');
+  assert.equal(f.get('f-grind').value,'手沖用');
+  f.run('applyProfile(1)');
+  assert.equal(f.run('readGrinding().shop'),'B');
+  assert.equal(f.get('f-grind').value,'2.1.0');
+  f.run('applyProfile(2)');
+  assert.equal(f.run('readGrinding().grinder.name'),'家裡');
+  assert.equal(f.get('f-grind').value,'');
+  f.run("changeSource('other')");
+  f.get('f-degree').value='中細';
+  f.get('f-grind-note').value='朋友送的';
+  assert.deepEqual(JSON.parse(f.run('JSON.stringify(readGrinding())')),{source:'other',degree:'中細',note:'朋友送的'});
+});
+
+test('再煮沿用歷史研磨快照，來源缺漏不回填原杯，舊刻度 0 不推定器材', async()=>{
+  const f=frontend();
+  f.run("currentBrew={id:42,bean_id:3,H_I:'H',grind:'0',grinding:{source:'self',grinder:{id:'old',name:'舊機'}}}");
+  await f.run('brewAgain()');
+  assert.equal(f.run('readGrinding().grinder.id'),'old');
+  f.run("changeSource('shop')");
+  assert.equal(f.run('currentBrew.grinding.source'),'self');
+  f.run('delete currentBrew.grinding');
+  await f.run('brewAgain()');
+  assert.equal(f.run('readGrinding()'),null);
+  assert.equal(f.get('f-grind').value,'0');
+  f.run('delete currentBrew.grind');
+  await f.run('brewAgain()');
+  assert.equal(f.run('readGrinding().source'),'self');
+  assert.equal(f.run('currentBrew.grinding'),undefined);
+});
+
+test('空清單保留新增入口，無資料、找不到單筆與載入失敗分開處理',async()=>{
+  const f=frontend();
+  f.context.fetch=async url=>({ok:true,json:async()=>url.endsWith('/grinders')?{revision:0,items:[]}:[]});
+  await f.run('loadBeansList()');
+  await f.run('loadDrippersList()');
+  await f.run('showMachines()');
+  await f.run('loadList()');
+  for (const [id,label] of [['beans-list','尚無豆款'],['drippers-list','尚無濾杯'],['machine-list','尚無磨豆機'],['list-content','尚無沖煮紀錄']]) {
+    assert.ok(f.get(id).innerHTML.includes(label),id);
+  }
+  assert.equal(f.get('new-machine').disabled,false);
+  await f.run('showAdd()');
+  assert.match(f.get('f-machine').innerHTML,/尚無磨豆機/);
+  assert.match(f.get('f-beans').innerHTML,/尚無豆款/);
+  f.context.fetch=async()=>({ok:false,status:404,json:async()=>({})});
+  await f.run('loadDetail(1)');
+  assert.match(f.get('detail-content').innerHTML,/找不到這筆紀錄/);
+  await f.run('loadBeansList()');
+  assert.match(f.get('beans-list').innerHTML,/無法載入豆款.*重試/);
+  await f.run('showMachines()');
+  assert.match(f.get('machine-list').innerHTML,/載入失敗.*重試/);
+  assert.equal(f.get('new-machine').disabled,true);
+});
+
+test('V008 前保留豆款基本欄位，磨豆機顯示需升級而非空清單',async()=>{
+  const f=frontend();
+  f.context.fetch=async url=>url.endsWith('/grinders')?
+    {ok:false,status:503,json:async()=>({code:'V008_REQUIRED'})}:
+    {ok:true,json:async()=>[{id:3,beans_name:'舊豆款',details_available:false}]};
+  await f.run('loadBeansList()');
+  assert.match(f.get('beans-list').innerHTML,/舊豆款/);
+  assert.doesNotMatch(f.get('beans-list').innerHTML,/烘焙日期/);
+  await f.run('showMachines()');
+  assert.match(f.get('machine-list').innerHTML,/V008/);
 });

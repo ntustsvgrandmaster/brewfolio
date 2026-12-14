@@ -89,7 +89,7 @@ async function loadList() {
 
     applyFilters();
   } catch (e) {
-    errEl.innerHTML = `<div class="error-msg">⚠ 無法連線到後端 (${escAttr(e.message)})。請稍後重試或確認服務狀態。</div>`;
+    errEl.innerHTML = `<div class="error-msg">紀錄載入失敗（${escAttr(e.message)}）</div><button class="bean-edit-btn" onclick="loadList()">重試</button>`;
     contentEl.innerHTML = '';
   }
 }
@@ -167,11 +167,12 @@ async function fetchRoastOptions() {
   try {
     const res   = await apiFetch(`${API}/beans`);
     const beans = await res.json();
+    if (!Array.isArray(beans)) throw new Error('豆款格式錯誤');
     const roastSel  = document.getElementById('filter-roast');
     const prevRoast = roastSel.value;
     const roasts    = [...new Set(beans.map(b => b.roast_level).filter(Boolean))].sort();
     roastSel.innerHTML = '<option value="">全部</option>' +
-      roasts.map(r => `<option value="${r}">${r}</option>`).join('');
+      roasts.map(r => `<option value="${escAttr(r)}">${escAttr(r)}</option>`).join('');
     if (roasts.includes(prevRoast)) roastSel.value = prevRoast;
   } catch (_) {}
 }
@@ -248,7 +249,7 @@ function applyFilters() {
   if (!list.length) {
     contentEl.innerHTML = allBrews.length
       ? '<div class="empty-state">沒有符合條件的紀錄</div>'
-      : '<div class="empty-state">尚無紀錄 — 按右上角加入第一筆</div>';
+      : '<div class="empty-state">尚無沖煮紀錄</div>';
     return;
   }
   contentEl.innerHTML = `
@@ -279,6 +280,10 @@ async function loadDetail(id) {
   document.getElementById('detail-content').innerHTML = '<div class="loading">Loading...</div>';
   try {
     const res = await apiFetch(`${API}/brews/${id}`);
+    if (res.status===404) {
+      document.getElementById('detail-content').innerHTML = '<div class="empty-state">找不到這筆紀錄</div>';
+      return;
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const b = await res.json();
     currentBrew  = b;
@@ -359,8 +364,9 @@ function renderDetail(b) {
         <div class="param-group-title">條件與器具</div>
         <div class="param-items">
           <div class="param-item"><span class="param-label">水溫</span><span class="param-value param-numeric">${fmt(b.water_temp,' °C')}</span></div>
-          <div class="param-item"><span class="param-label">研磨度</span><span class="param-value param-numeric">${fmt(b.grind)}</span></div>
+          <div class="param-item"><span class="param-label">研磨度</span><span class="param-value">${fmt(b.grind)}</span></div>
           <div class="param-item"><span class="param-label">冰塊</span><span class="param-value param-numeric">${fmt(b.ice_vol,' g')}</span></div>
+          ${grindSummary(b.grinding)}
           <div class="param-item detail-dripper">
             <span class="param-label">濾杯</span>
             <span class="param-value" id="detail-dripper-label">${escAttr(brewDripperLabel(b))}</span>
@@ -489,8 +495,10 @@ function clearBrewSource() {
   document.getElementById('brew-source-label').textContent = '';
 }
 
-function applyHotIceDefault() {
-  if (document.getElementById('f-hi').value === 'H') {
+function setBrewTemperature(value, resetIce = true) {
+  document.getElementById('f-hi-hot').checked = value === 'H';
+  document.getElementById('f-hi-iced').checked = value === 'I';
+  if (resetIce && value === 'H') {
     document.getElementById('f-ice-vol').value = '0';
   }
 }
@@ -505,8 +513,7 @@ async function brewAgain() {
   document.getElementById('brew-source-label').textContent = `沿用紀錄 #${brewDisplayNumber(source)} 的配方；時間、評分與心得請重新記錄。`;
   const fields = { 'f-bean-weight': 'bean_weight', 'f-grind': 'grind', 'f-water-vol': 'water_vol', 'f-water-temp': 'water_temp', 'f-ice-vol': 'ice_vol' };
   Object.entries(fields).forEach(([id, key]) => document.getElementById(id).value = source[key] ?? '');
-  document.getElementById('f-hi').value = source.H_I ?? source.h_i ?? 'H';
-  applyHotIceDefault();
+  setBrewTemperature(source.H_I ?? source.h_i ?? 'H');
   if (source.pours?.length) {
     document.getElementById('pour-rows').innerHTML = '';
     addBloomRow();
@@ -534,7 +541,7 @@ async function editBrew() {
   const fields = { 'f-bean-weight': 'bean_weight', 'f-grind': 'grind', 'f-water-vol': 'water_vol',
     'f-water-temp': 'water_temp', 'f-ice-vol': 'ice_vol' };
   for (const [id, key] of Object.entries(fields)) document.getElementById(id).value = brew[key] ?? '';
-  document.getElementById('f-hi').value = brew.H_I ?? brew.h_i ?? 'H';
+  setBrewTemperature(brew.H_I ?? brew.h_i ?? 'H', false);
   document.getElementById('f-notes').value = brew.notes ?? '';
   for (const [, key] of SCORE_FIELDS) setScore(key, brew[key] ?? 0);
   document.getElementById('pour-rows').innerHTML = '';
@@ -568,8 +575,7 @@ function initForm() {
   });
   document.getElementById('f-beans').value = '';
   document.getElementById('f-notes').value = '';
-  document.getElementById('f-hi').value = 'H';
-  applyHotIceDefault();
+  setBrewTemperature('H');
   document.getElementById('form-error').innerHTML = '';
 
   // reset scores
@@ -659,12 +665,13 @@ async function submitBrew() {
   const btn = document.getElementById('submit-btn');
   const errEl = document.getElementById('form-error');
   errEl.innerHTML = '';
+  if (fieldNode('grind-fields').hidden) { errEl.textContent = '研磨設定載入中'; return; }
   if (!beansReady) {
-    errEl.textContent = '豆款尚未載入完成，請稍候；若載入失敗，請重新開啟表單。';
+    errEl.textContent = '豆款尚未載入';
     return;
   }
   if (!drippersReady) {
-    errEl.textContent = '濾杯清單尚未載入，請稍候或重新開啟表單。';
+    errEl.textContent = '濾杯尚未載入';
     return;
   }
   if (sourceBrewId !== null && !document.getElementById('f-beans').value) {
@@ -677,8 +684,9 @@ async function submitBrew() {
     bean_id:      parseInt(document.getElementById('f-beans').value) || null,
     dripper_id:   Number(document.getElementById('f-dripper').value) || null,
     bean_weight:  getFloat('f-bean-weight'),
-    grind:        getFloat('f-grind'),
-    H_I:          document.getElementById('f-hi').value,
+    grind:        String(fieldNode('f-grind').value).trim() || null,
+    grinding:     readGrinding(),
+    H_I:          document.getElementById('f-hi-iced').checked ? 'I' : 'H',
     water_vol:    getInt('f-water-vol'),
     water_temp:   getInt('f-water-temp'),
     ice_vol:      getInt('f-ice-vol'),
@@ -898,11 +906,22 @@ function fillDripperSelect(select, items, selectedId) {
   select.value = items.some(dripper => dripper.id === selectedId) ? String(selectedId) : '';
 }
 
-function loadBrewOptions(source = {}) {
-  return Promise.all([
-    loadBeansIntoSelect(source.bean_id, formRevision),
-    loadDrippersIntoBrew(source.dripper_id, formRevision),
+async function loadBrewOptions(source = {}) {
+  const revision = formRevision;
+  beanOptions = [];
+  fieldNode('grind-fields').hidden = true;
+  await Promise.all([
+    loadBeansIntoSelect(source.bean_id, revision),
+    loadDrippersIntoBrew(source.dripper_id, revision),
+    readMachines().catch(error => {
+      if (revision === formRevision && error.message === '資料庫需更新至 V008') machineError = '需更新至 V008';
+    }),
   ]);
+  if (revision !== formRevision) return;
+  const sameBean = (Number(fieldNode('f-beans').value) || null) === (source.bean_id ?? null);
+  const preserve = source.grinding || source.grind != null || editingBrewId !== null;
+  selectBeanProfile(sameBean && preserve ? source : null);
+  fieldNode('grind-fields').hidden = false;
 }
 
 async function loadDrippersIntoBrew(selectedId, revision) {
@@ -1071,8 +1090,10 @@ async function loadBeansIntoSelect(selectedBeanId = null, revision = formRevisio
     const res = await apiFetch(`${API}/beans`);
     if (!res.ok) throw new Error('無法載入豆款');
     const beans = await res.json();
+    if (!Array.isArray(beans)) throw new Error('豆款格式錯誤');
     if (revision !== formRevision) return;
-    sel.innerHTML = '<option value="">— 選擇豆款 —</option>' +
+    beanOptions = beans;
+    sel.innerHTML = (beans.length ? '<option value="">— 選擇豆款 —</option>' : '<option value="">尚無豆款</option>') +
       beans.map(b => {
         const label = [b.beans_name, b.process, b.roast_level].filter(Boolean).join(' ');
         return `<option value="${b.id}">${escAttr(label)}${b.is_finished ? '（已用完）' : ''}</option>`;
@@ -1083,7 +1104,10 @@ async function loadBeansIntoSelect(selectedBeanId = null, revision = formRevisio
       document.getElementById('form-error').textContent = '原豆款已不在豆款清單，請重新選擇豆款。';
     }
   } catch (e) {
-    if (revision === formRevision) document.getElementById('form-error').textContent = '豆款載入失敗，請重新開啟表單後再試。';
+    if (revision === formRevision) {
+      sel.innerHTML = '<option value="">豆款載入失敗</option>';
+      document.getElementById('form-error').textContent = '請重新開啟表單';
+    }
   } finally {
     if (revision === formRevision) sel.disabled = false;
   }
@@ -1096,33 +1120,48 @@ async function loadBeansList() {
     const res = await apiFetch(`${API}/beans`);
     if (!res.ok) throw new Error('無法載入豆款');
     const beans = await res.json();
+    if (!Array.isArray(beans)) throw new Error('豆款格式錯誤');
     if (!beans.length) {
-      el.innerHTML = '<div style="color:var(--ink-faint);font-size:0.8rem">尚無豆款，請新增</div>';
+      el.innerHTML = '<div class="empty-state">尚無豆款</div>';
       return;
     }
     el.innerHTML = beans.map(b => `
       <div class="bean-item" id="bean-item-${b.id}">
-        <span class="bean-name">${[b.beans_name, b.process, b.roast_level].filter(Boolean).map(escAttr).join(' · ')}${b.is_finished ? '（已用完）' : ''}</span>
-        <div class="bean-actions">
-          <button class="bean-edit-btn" onclick="toggleBeanFinished(${b.id}, ${b.is_finished ? 'false' : 'true'})">${b.is_finished ? '標示仍有豆子' : '標示已用完'}</button>
-          <button class="bean-edit-btn" onclick="toggleBeanEdit(${b.id})">編輯</button>
-          <button class="bean-del-btn" data-bean-name="${escAttr(b.beans_name)}" onclick="deleteBean(${b.id}, this.dataset.beanName)">刪除</button>
-        </div>
+        <button type="button" class="bean-name bean-open" title="${escAttr([b.details?.flavor,b.details?.stock && b.details.stock+' g',b.details?.profiles?.[0]?.shop,'點選開啟豆款詳情'].filter(Boolean).join(' · '))}" aria-haspopup="dialog" onclick="toggleBeanEdit(${b.id})">${[b.beans_name, b.process, b.roast_level].filter(Boolean).map(escAttr).join(' · ')}${b.is_finished ? '（已用完）' : ''}</button>
+        <button class="bean-edit-btn" onclick="toggleBeanEdit(${b.id})">詳情</button>
       </div>
-      <div class="bean-edit-form" id="bean-edit-form-${b.id}">
+      <dialog class="setup-dialog" aria-label="豆款詳情" id="bean-edit-form-${b.id}">
+        <div class="bean-dialog-heading">
+          <h2 class="form-title">豆款詳情</h2>
+          <button type="button" class="bean-edit-btn" onclick="toggleBeanFinished(${b.id}, ${b.is_finished ? 'false' : 'true'})">${b.is_finished ? '標示仍有豆子' : '標示已用完'}</button>
+        </div>
         <div class="bean-edit-grid">
           <div><label>豆款名稱 *</label><input type="text" id="bean-edit-name-${b.id}" value="${escAttr(b.beans_name)}"></div>
           <div><label>處理法</label><input type="text" id="bean-edit-process-${b.id}" value="${escAttr(b.process||'')}"></div>
           <div><label>烘焙度</label><input type="text" id="bean-edit-roast-${b.id}" value="${escAttr(b.roast_level||'')}"></div>
         </div>
-        <div class="bean-edit-btns">
-          <button class="bean-save-btn" onclick="saveBean(${b.id})">儲存</button>
-          <button class="bean-edit-cancel-btn" onclick="toggleBeanEdit(${b.id})">取消</button>
+        ${b.details_available === false ? '<p class="setup-hint">進階設定需更新至 V008</p>' : `<div class="setup-grid">
+          <label>烘焙日期<input type="date" data-key="roasted" value="${escAttr(b.details?.roasted)}"></label>
+          <label>開封日期<input type="date" data-key="opened" value="${escAttr(b.details?.opened)}"></label>
+          <label>剩餘庫存（g，手動）<input type="number" min="0" step="any" data-key="stock" value="${escAttr(b.details?.stock)}"></label>
+          <label>包裝風味描述<input maxlength="500" data-key="flavor" value="${escAttr(b.details?.flavor)}"></label>
         </div>
-        <div class="bean-edit-error" id="bean-edit-error-${b.id}"></div>
-      </div>`).join('');
+        <h3 class="setup-block">原豆與代磨設定</h3>
+        <p class="setup-hint">第一組為預設</p>
+        <div id="profiles-${b.id}">${(b.details?.profiles||[]).map(profileRow).join('')}</div>
+        <div class="setup-row">
+          <button class="bean-edit-btn" onclick="addProfile(${b.id},'shop')">＋ 商家代磨</button>
+          <button class="bean-edit-btn" onclick="addProfile(${b.id},'self')">＋ 原豆</button>
+        </div>`}
+        <div class="bean-edit-error" id="bean-edit-error-${b.id}" role="alert"></div>
+        <div class="bean-dialog-footer setup-block">
+          <button type="button" class="bean-del-btn" data-bean-name="${escAttr(b.beans_name)}" onclick="deleteBean(${b.id}, this.dataset.beanName)">刪除</button>
+          <button type="button" class="bean-edit-cancel-btn" onclick="toggleBeanEdit(${b.id})">取消</button>
+          <button type="button" class="bean-save-btn" onclick="saveBean(${b.id})">儲存</button>
+        </div>
+      </dialog>`).join('');
   } catch (e) {
-    el.innerHTML = `<div class="error-msg">⚠ 載入失敗：${escAttr(e.message)}</div>`;
+    el.innerHTML = `<div class="error-msg">${escAttr(e.message)}</div><button class="bean-edit-btn" onclick="loadBeansList()">重試</button>`;
   }
 }
 
@@ -1130,15 +1169,38 @@ function escAttr(str) {
   return String(str ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 
+function profileRow(p) {
+  return `<div class="setup-block" data-source="${p.source}">
+    <div class="setup-row"><strong>${p.source==='shop'?'商家代磨':'原豆'}</strong>
+    <button class="bean-edit-btn" onclick="this.closest('dialog').dataset.dirty=1;const row=this.closest('[data-source]');row.parentElement.prepend(row)">移到第一組</button>
+    <button class="bean-del-btn" onclick="this.closest('dialog').dataset.dirty=1;this.closest('[data-source]').remove()">移除</button></div>
+    <div class="setup-grid">
+    <label>分裝名稱<input data-profile="label" maxlength="80" value="${escAttr(p.label)}" placeholder="例如，開封第一包"></label>
+    ${p.source==='shop'?`<label>商家<input data-profile="shop" maxlength="100" value="${escAttr(p.shop)}"></label>
+    <label>研磨設定<input data-profile="setting" maxlength="48" value="${escAttr(p.setting)}" placeholder="例如，手沖用"></label>`:''}</div>
+  </div>`;
+}
+function addProfile(id,source) {
+  fieldNode('bean-edit-form-'+id).dataset.dirty='1';
+  fieldNode('profiles-'+id).insertAdjacentHTML('beforeend',profileRow({source}));
+}
 function toggleBeanEdit(id) {
-  const form = document.getElementById(`bean-edit-form-${id}`);
-  const isOpen = form.classList.toggle('open');
-  if (isOpen) {
-    document.getElementById(`bean-edit-name-${id}`).focus();
-  }
+  const dialog = fieldNode('bean-edit-form-'+id);
+  if (dialog.open) return dialog.close();
+  const original = dialog.innerHTML;
+  dialog.dataset.dirty = '';
+  dialog.oninput = () => { dialog.dataset.dirty = '1'; };
+  dialog.onclose = () => { dialog.innerHTML = original; };
+  dialog.showModal();
 }
 
 async function saveBean(id) {
+  const dialog = fieldNode('bean-edit-form-'+id);
+  const details = Object.fromEntries([...dialog.querySelectorAll('[data-key]')].map(el=>[el.dataset.key,el.value.trim()]));
+  details.profiles = [...dialog.querySelectorAll('[data-source]')].map(row=>({
+    source:row.dataset.source,
+    ...Object.fromEntries([...row.querySelectorAll('[data-profile]')].map(el=>[el.dataset.profile,el.value.trim()])),
+  }));
   const nameEl    = document.getElementById(`bean-edit-name-${id}`);
   const processEl = document.getElementById(`bean-edit-process-${id}`);
   const roastEl   = document.getElementById(`bean-edit-roast-${id}`);
@@ -1151,7 +1213,7 @@ async function saveBean(id) {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        beans_name,
+        beans_name, details: dialog.querySelector('[data-key]') ? details : undefined,
         process:     processEl.value.trim() || null,
         roast_level: roastEl.value.trim()   || null,
       }),
@@ -1192,6 +1254,7 @@ async function addBean() {
 }
 
 async function toggleBeanFinished(id, is_finished) {
+  if (fieldNode('bean-edit-form-'+id).dataset?.dirty && !confirm('切換用完狀態會放棄未儲存的變更，確定繼續？')) return;
   try {
     const res = await apiFetch(`${API}/beans/${id}/finished`, {
       method: 'PATCH',
@@ -1354,5 +1417,165 @@ function timerDone() {
   document.getElementById('timer-panel').classList.remove('open');
 }
 
-// ── Init ──────────────────────────────────────────────────────
+
+// Grinding profiles are suggestions. Only a snapshot is stored on each brew.
+const fieldNode = id => document.getElementById(id);
+let machineError = '';
+let machines = [], machineRevision = 0, machineRequest = 0, machinesReady = false;
+let profileLabel = '', beanOptions = [], sourceMode = null, machineOptions = [], beanProfiles = [];
+const sourceNames = {self:'自己磨',shop:'商家代磨',other:'其他'};
+function grindSummary(g) {
+  if (!g) return '';
+  const m = g.grinder;
+  const title = [sourceNames[g.source],g.label,m?.name,m?.model,g.shop,g.degree,g.note].filter(Boolean).join(' · ');
+  const detail = m && [m.unit, m.direction==='coarser'?'數字越大越粗':m.direction==='finer'?'數字越大越細':'',m.burr,m.zero,m.note].filter(Boolean).join(' · ');
+  return '<div class="grind-summary">'+escAttr(title)+(detail?'<details><summary>磨豆機設定</summary>'+escAttr(detail)+'</details>':'')+'</div>';
+}
+async function readMachines() {
+  const request = ++machineRequest;
+  machinesReady = false;
+  machineError = '';
+  machines = [];
+  const res = await apiFetch(API+'/grinders');
+  if (!res.ok) {
+    const error = await res.json().catch(()=>null);
+    throw new Error(error?.code==='V008_REQUIRED' ? '資料庫需更新至 V008' : '磨豆機載入失敗');
+  }
+  const data = await res.json();
+  if (!Array.isArray(data?.items) || !Number.isSafeInteger(data.revision)) throw new Error('磨豆機資料格式錯誤');
+  if (request !== machineRequest) return false;
+  machines = data.items;
+  machineRevision = data.revision;
+  machinesReady = true;
+  return true;
+}
+async function showMachines() {
+  setView('view-machines');
+  fieldNode('new-machine').disabled = true;
+  fieldNode('machine-list').textContent = '載入中…';
+  try { if (await readMachines()) renderMachines(); }
+  catch (e) {
+    fieldNode('machine-list').innerHTML = '<div class="error-msg">'+escAttr(e.message)+'</div><button class="bean-edit-btn" onclick="showMachines()">重試</button>';
+  }
+}
+function renderMachines() {
+  fieldNode('new-machine').disabled = !machinesReady;
+  fieldNode('machine-list').innerHTML = machines.map((m,i)=>`
+    <div class="setup-block"><strong>${escAttr(m.name)}${i===0?' · 常用':''}</strong>
+    <p class="setup-hint">${escAttr([m.model,m.unit].filter(Boolean).join(' · '))}</p>
+    <div class="setup-row">
+      ${i?'<button class="bean-edit-btn" onclick="moveMachine('+i+')">設為常用</button>':''}
+      <button class="bean-edit-btn" onclick="editMachine(${i})">編輯</button>
+      <button class="bean-del-btn" onclick="moveMachine(${i},true)">移除</button>
+    </div></div>`).join('') || '<div class="empty-state">尚無磨豆機</div>';
+}
+async function writeMachines(items) {
+  const res = await apiFetch(API+'/grinders',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:machineRevision,items})});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || '儲存失敗');
+  machines = data.items;
+  machineRevision = data.revision;
+  renderMachines();
+}
+async function moveMachine(index,remove=false) {
+  if (remove && !confirm('移除此磨豆機？過去的沖煮紀錄仍會保留。')) return;
+  const next = machines.filter((_,i)=>i!==index);
+  if (!remove) next.unshift(machines[index]);
+  try { await writeMachines(next); } catch (e) { showToast(e.message); }
+}
+function editMachine(index=-1) {
+  if (!machinesReady) return;
+  const m = machines[index] || {};
+  const dialog = fieldNode('machine-dialog');
+  const input = (key,title,max=100) => `<label>${title}<input name="${key}" maxlength="${max}" value="${escAttr(m[key])}" ${key==='name'?'required':''}></label>`;
+  dialog.innerHTML = `<form>
+    <h2 id="machine-title" class="form-title">${index<0?'新增':'編輯'}磨豆機</h2>
+    <div class="setup-grid">${input('name','顯示名稱 *',80)}${input('model','品牌／型號')}${input('unit','刻度單位（格、圈等）',20)}
+    <label>數字越大<select name="direction"><option value="unknown">不清楚</option><option value="coarser">越粗</option><option value="finer">越細</option></select></label></div>
+    <details class="setup-block"><summary>刀盤與校正（選填）</summary><div class="setup-grid">${input('burr','刀盤')}${input('zero','歸零點')}${input('note','器材備註',300)}</div></details>
+    <p class="bean-edit-error" role="status"></p>
+    <div class="bean-edit-btns"><button class="bean-save-btn">儲存</button><button type="button" class="bean-edit-cancel-btn" onclick="this.closest('dialog').close()">取消</button></div></form>`;
+  const form = dialog.querySelector('form');
+  form.elements.direction.value = m.direction || 'unknown';
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const item = Object.fromEntries(new FormData(form));
+    item.id = m.id || Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+    const next = [...machines];
+    next[index<0?next.length:index] = item;
+    const submit = form.querySelector('.bean-save-btn');
+    submit.disabled = true;
+    try {
+      await writeMachines(next);
+      if (fieldNode('view-add').classList.contains('active')) fillMachineOptions(item);
+      dialog.close();
+    } catch(e) { form.querySelector('[role=status]').textContent = e.message; }
+    finally { submit.disabled = false; }
+  };
+  dialog.showModal();
+}
+function fillMachineOptions(saved) {
+  machineOptions = [...machines];
+  let selected = saved ? machines.findIndex(m=>JSON.stringify(m)===JSON.stringify(saved)) : -1;
+  if (saved && selected<0) selected = machineOptions.push(saved)-1;
+  const sel = fieldNode('f-machine');
+  const placeholder = !machinesReady ? (machineError || '載入失敗') : machines.length ? '未指定' : '尚無磨豆機';
+  sel.disabled = !machinesReady && !saved;
+  sel.innerHTML = '<option value="-1">'+escAttr(placeholder)+'</option>'+machineOptions.map((m,i)=>
+    `<option value="${i}">${escAttr(m.name)}${i>=machines.length?'（原紀錄）':i===0?'（常用）':''}</option>`).join('');
+  sel.value = String(selected);
+  fieldNode('setting-label').textContent = saved?.unit ? '研磨設定（'+saved.unit+'）' : '研磨設定';
+}
+function changeMachine() {
+  fieldNode('f-grind').value='';
+  fillMachineOptions(machineOptions[fieldNode('f-machine').value]);
+}
+function renderGrinding(g,setting) {
+  profileLabel = g?.label || '';
+  sourceMode = g?.source || null;
+  for (const mode of Object.keys(sourceNames)) fieldNode('g-'+mode).checked = sourceMode===mode;
+  fieldNode('machine-label').hidden = sourceMode!=='self';
+  fieldNode('quick-machine').hidden = sourceMode!=='self' || !machinesReady;
+  fieldNode('shop-label').hidden = sourceMode!=='shop';
+  fillMachineOptions(g?.grinder);
+  fieldNode('f-shop').value = g?.shop || '';
+  fieldNode('f-grind').value = setting ?? '';
+  fieldNode('f-grind').placeholder = sourceMode==='shop'?'例如 V60 手沖用':'例如 24 或 2.1.0';
+  fieldNode('f-degree').value = g?.degree || '';
+  fieldNode('f-grind-note').value = g?.note || '';
+  fieldNode('grind-advanced').open = !!(g?.degree || g?.note);
+}
+function readGrinding() {
+  const degree = fieldNode('f-degree').value;
+  const note = fieldNode('f-grind-note').value.trim();
+  if (!sourceMode && !degree && !note) return null;
+  const g = {source:sourceMode || 'other',degree,note};
+  if (profileLabel) g.label = profileLabel;
+  if (sourceMode==='self') g.grinder = machineOptions[fieldNode('f-machine').value] || null;
+  if (sourceMode==='shop') g.shop = fieldNode('f-shop').value.trim();
+  return g;
+}
+function changeSource(source) {
+  const select = fieldNode('f-profile');
+  select.value = '';
+  if (select.options?.length) select.options[0].textContent = '本次自訂';
+  renderGrinding({source,grinder:source==='self'?machines[0]:null},sourceMode?null:fieldNode('f-grind').value);
+}
+function applyProfile(index) {
+  const p = beanProfiles[index];
+  renderGrinding(p?.source==='shop'?p:{source:'self',label:p?.label,grinder:machines[0]},p?.setting);
+}
+function selectBeanProfile(saved=null) {
+  const bean = beanOptions.find(b=>b.id===Number(fieldNode('f-beans').value));
+  beanProfiles = bean?.details?.profiles || [];
+  fieldNode('profile-label').hidden = !beanProfiles.length;
+  const sel = fieldNode('f-profile');
+  sel.innerHTML = '<option value="">本次自訂</option>'+beanProfiles.map((p,i)=>
+    `<option value="${i}">${escAttr([p.label,p.shop || sourceNames[p.source],p.setting].filter(Boolean).join(' · '))}${i===0?'（預設）':''}</option>`).join('');
+  sel.value = saved || !beanProfiles.length ? '' : '0';
+  if (saved?.grinding?.label && sel.options?.length) sel.options[0].textContent = saved.grinding.label+'（原紀錄）';
+  if (saved) renderGrinding(saved.grinding,saved.grind);
+  else applyProfile(sel.value);
+}
+
 window.coffeeAuth.start(loadList);

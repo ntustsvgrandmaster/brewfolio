@@ -383,7 +383,7 @@ paths:
                     process: Washed
                     roast_level: Light
                     beans_display: Panama Geisha Washed Light
-                    grind: 4
+                    grind: '4'
                     H_I: H
                     bean_weight: 25
                     water_vol: 450
@@ -413,6 +413,54 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
+  /api/grinders:
+    get:
+      summary: Read personal grinders, default first
+      responses:
+        '200':
+          description: Current grinder settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Grinders' }
+    put:
+      summary: Replace personal grinders using the last revision
+      security:
+        - SessionCookie: []
+          CSRFToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Grinders' }
+      responses:
+        '200':
+          description: Updated list and revision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Grinders' }
+        '409': { description: Stale revision }
+  /api/beans/{id}:
+    put:
+      summary: Update bean and optionally its grinding profiles
+      security:
+        - SessionCookie: []
+          CSRFToken: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [beans_name]
+              properties:
+                beans_name: {type: string, maxLength: 100}
+                process: {type: string, nullable: true, maxLength: 50}
+                roast_level: {type: string, nullable: true, maxLength: 50}
+                details: { $ref: '#/components/schemas/BeanDetails' }
+      responses:
+        '200': {description: Bean updated}
   /api/beans:
     get:
       tags:
@@ -645,6 +693,60 @@ components:
           example:
             error: Database connection failed
   schemas:
+    Grinders:
+      type: object
+      required: [revision, items]
+      properties:
+        revision: {type: integer, minimum: 0}
+        items:
+          type: array
+          maxItems: 30
+          items: { $ref: '#/components/schemas/Grinder' }
+    Grinder:
+      type: object
+      required: [id, name, direction]
+      properties:
+        id: {type: string, maxLength: 64}
+        name: {type: string, maxLength: 80}
+        model: {type: string, maxLength: 100}
+        unit: {type: string, maxLength: 20}
+        direction: {type: string, enum: [unknown, coarser, finer]}
+        burr: {type: string, maxLength: 100}
+        zero: {type: string, maxLength: 100}
+        note: {type: string, maxLength: 300}
+    Grinding:
+      type: object
+      nullable: true
+      required: [source]
+      properties:
+        source: {type: string, enum: [self, shop, other]}
+        label: {type: string, maxLength: 80}
+        grinder:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Grinder'
+        shop: {type: string, maxLength: 100}
+        degree: {type: string, enum: ['', 極細, 細, 中細, 中, 中粗, 粗, 極粗]}
+        note: {type: string, maxLength: 500}
+    BeanDetails:
+      type: object
+      required: [profiles]
+      properties:
+        roasted: {type: string}
+        opened: {type: string}
+        stock: {type: string, description: Manually recorded grams}
+        flavor: {type: string, maxLength: 500}
+        profiles:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [source]
+            properties:
+              source: {type: string, enum: [self, shop]}
+              label: {type: string, maxLength: 80}
+              shop: {type: string, maxLength: 100}
+              setting: {type: string, maxLength: 48}
     AuthSession:
       type: object
       required: [user, csrf_token]
@@ -675,6 +777,11 @@ components:
       type: object
       additionalProperties: false
       properties:
+        details_available: { type: boolean, description: False when V008 is pending }
+        details:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/BeanDetails'
         id:
           type: integer
           example: 3
@@ -790,12 +897,8 @@ components:
           type: string
           nullable: true
           example: Panama Geisha Washed Light
-        grind:
-          description: Personal raw grinder setting; direction, device and calibration are unknown. Zero is valid.
-          minimum: 0
-          type: number
-          nullable: true
-          example: 4
+        grind: {type: string, nullable: true, maxLength: 48, example: '2.1.0'}
+        grinding: { $ref: '#/components/schemas/Grinding' }
         H_I:
           $ref: '#/components/schemas/BrewMethod'
         bean_weight:
@@ -888,12 +991,8 @@ components:
           exclusiveMinimum: true
           maximum: 3.4028234663852886e38
           description: Coffee weight in grams.
-        grind:
-          type: number
-          nullable: true
-          minimum: 0
-          maximum: 3.4028234663852886e38
-          description: Personal raw setting, with no universal coarse/fine direction.
+        grind: {type: string, nullable: true, maxLength: 48, example: '2.1.0'}
+        grinding: { $ref: '#/components/schemas/Grinding' }
         water_vol:
           type: integer
           nullable: true

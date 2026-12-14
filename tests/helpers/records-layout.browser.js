@@ -82,5 +82,28 @@
     if(overflow) errors.push({width,reason:'production frame horizontal overflow'});
     frames.push({frameWidth:frameBox.w,contentWidth,mode});
   }
+  document.querySelector('.header-actions [onclick*="view-management"]').click();
+  if (!visible(document.querySelector('.management-links'))) errors.push({reason:'management navigation'});
+  setView('view-add');
+  initForm();
+  const hot = document.getElementById('f-hi-hot');
+  const iced = document.getElementById('f-hi-iced');
+  const ice = document.getElementById('f-ice-vol');
+  if (!hot.checked || ice.value !== '0') errors.push({reason:'hot default'});
+  for (const width of [1440,1200,1140,1139,1024,800,640,639,375]) {
+    host.style.width=width+'px';
+    await tick();
+    const segments = document.querySelector('#view-add .temperature-segments');
+    const before = box(segments);
+    iced.click();
+    if (!iced.checked || hot.checked || box(segments).w !== before.w ||
+        Math.abs(box(hot.parentElement).w-box(iced.parentElement).w)>1 ||
+        segments.scrollWidth>segments.clientWidth+1 || (width<640 && before.h<44)) {
+      errors.push({width,reason:'brew temperature selection or dimensions'});
+    }
+    ice.value='60';
+    hot.click();
+    if (ice.value !== '0' || !hot.checked || iced.checked) errors.push({width,reason:'hot ice reset'});
+  }
   const pre=document.createElement('pre');pre.id='breakpoint-report';pre.textContent=JSON.stringify({results,production,frames,errors});document.body.append(pre);
 })().catch(e => {const pre=document.createElement('pre');pre.id='breakpoint-report';pre.textContent=JSON.stringify({error:String(e),stack:e.stack});document.body.append(pre)});

@@ -12,6 +12,14 @@ function validPathId(value) {
 function validateBrew(body) {
   if (!isObject(body) || !isObject(body.brew)) return { error: '缺少沖煮資料' };
   const brew = { ...body.brew };
+  if (typeof brew.grind === 'string') {
+    brew.grind = brew.grind.trim() || null;
+    if (brew.grind && (brew.grind.length > 48 || brew.grind.includes('\0'))) return {error:'研磨設定最多 48 字'};
+  } else if (brew.grind != null && (!Number.isFinite(brew.grind) || brew.grind < 0 || brew.grind > 3.4028234663852886e38)) {
+    return {error:'grind 數值不正確'};
+  }
+  brew.grind ??= null;
+  if (brew.grinding != null && !require('./grinding').grinding(brew.grinding)) return {error:'研磨資訊不正確'};
   const pours = body.pours === undefined ? [] : body.pours;
   if (brew.source_brew_id != null && !isId(brew.source_brew_id)) return { error: '來源紀錄 ID 不正確' };
   if (brew.bean_id != null && !isId(brew.bean_id)) return { error: '豆款 ID 不正確' };
@@ -20,7 +28,6 @@ function validateBrew(body) {
 
   for (const [field, integer, min, max] of [
     ['bean_weight', false, Number.MIN_VALUE, 3.4028234663852886e38],
-    ['grind', false, 0, 3.4028234663852886e38],
     ['water_vol', true, 1, INT_MAX],
     ['water_temp', true, 1, 100],
     ['ice_vol', true, 0, INT_MAX],

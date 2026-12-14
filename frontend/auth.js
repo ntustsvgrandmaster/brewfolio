@@ -178,7 +178,7 @@
     },
     async showAccounts() {
       panel('account-panel'); get('accounts-status').textContent = '載入中…';
-      try { await loadAccounts(); get('accounts-status').textContent = ''; get('create-user-form').elements.username.focus(); }
+      try { await loadAccounts(); get('accounts-status').textContent = get('accounts-list').childElementCount ? '' : '尚無帳號'; get('create-user-form').elements.username.focus(); }
       catch (error) { get('accounts-status').textContent = error.message; }
     },
     showPassword() { panel('password-panel'); get('password-form').reset(); get('password-error').textContent = ''; get('current-password').focus(); },

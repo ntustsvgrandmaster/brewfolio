@@ -22,7 +22,7 @@ test('拒絕錯誤型別、非法分數和數值，不讓無效內容進入資�
   for (const patch of [
     { H_I: 'cold' }, { bean_id: '3' }, { bean_id: 0 }, { dripper_id: '3' }, { dripper_id: 0 },
     { bean_weight: 0 }, { bean_weight: -1 }, { grind: -1 }, { grind: Infinity },
-    { grind: '4' }, { grind: NaN }, { grind: 1e40 },
+    { grind: '4'.repeat(49) }, { grind: NaN }, { grind: 1e40 },
     { water_vol: -1 }, { water_vol: 0 }, { water_vol: 1.5 },
     { water_vol: 2147483648 }, { ice_vol: -1 }, { water_temp: 101 },
     { aroma: 0 }, { sour: 6 }, { sweet: 2.5 }, { bitter: '3' },
@@ -58,11 +58,12 @@ test('豆款欄位驗證字數與型別，保留中文並整理空白', () => {
 });
 
 // Execute the registered route handlers with a database double. No live DB is modified.
-function api({ beanExists = true, beanUsed = false, connectionFails = false, dripperExists = true, dripperUsed = false } = {}) {
+function api({ readOverride, beanExists = true, beanUsed = false, connectionFails = false, dripperExists = true, dripperUsed = false } = {}) {
   const routes = {}, queries = [];
   let committed = false, rolledBack = false;
   const query = async (sql, params) => {
     queries.push({ sql, params });
+    if (readOverride) return readOverride(sql,params);
     if (sql.startsWith('SELECT next_brew_number')) return [[{next_brew_number:1}]];
     if (!dripperExists && (
       (sql.includes('INSERT INTO brews') && params.at(-4) !== null) ||
@@ -223,4 +224,40 @@ test('刪除時資料庫無法連線也會回傳錯誤，不拋出未處理例�
   for (const route of ['DELETE /api/beans/:id', 'DELETE /api/brews/:id']) {
     assert.equal((await api({ connectionFails: true }).call(route)).code, 500);
   }
+});
+
+test('研磨快照、器材與豆款分裝限制',()=>{
+  const {machines,details}=require('../backend/grinding');
+  const grinder={id:'home',name:'手磨',direction:'unknown'};
+  assert.ok(machines([grinder]));
+  assert.ok(!machines([grinder,grinder]));
+  assert.ok(!details({profiles:[],roasted:'2026-02-30'}));
+  assert.ok(details({profiles:[{source:'shop',shop:'A',setting:'手沖用'},{source:'self'}]}));
+  const brew={H_I:'I',grind:'2.1.0',grinding:{source:'self',grinder}};
+  assert.equal(validateBrew({brew}).brew.grind,'2.1.0');
+  assert.ok(validateBrew({brew:{...brew,grinding:{source:'shop',grinder}}}).error);
+  assert.ok(validateBrew({brew:{...brew,grinding:{source:'other',owner_id:1}}}).error);
+});
+
+test('V008 缺欄時限定原帳號讀取，連線錯誤不能偽裝成空清單',async()=>{
+  const legacy=api({readOverride(sql,params){
+    if(sql.includes('FROM pours'))return [[]];
+    assert.equal(params.at(-1),1);
+    const column=sql.match(/\b(details|grinders|b\.grinding)\b/)?.[0];
+    if(column) throw Object.assign(new Error("Unknown column '"+column+"' in 'field list'"),{code:'ER_BAD_FIELD_ERROR'});
+    assert.match(sql,/owner_id = \?/);
+    return [[{id:3,beans_name:'舊豆款',grind:0}]];
+  }});
+  const beans=await legacy.call('GET /api/beans');
+  assert.equal(beans.data[0].details_available,false);
+  assert.equal(beans.data[0].beans_name,'舊豆款');
+  const grinders=await legacy.call('GET /api/grinders');
+  assert.equal(grinders.code,503);
+  assert.equal(grinders.data.code,'V008_REQUIRED');
+  const detail=await legacy.call('GET /api/brews/:id',undefined,'1');
+  assert.equal(detail.data.grind,0);
+  const offline=api({readOverride(){throw new Error('offline')}});
+  assert.equal((await offline.call('GET /api/beans')).code,500);
+  assert.equal((await offline.call('GET /api/grinders')).code,500);
+  assert.equal(offline.queries.length,2);
 });

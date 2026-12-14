@@ -630,30 +630,96 @@
     color: var(--ink-light); font: inherit; cursor: pointer;
   }
   .list-toolbar .clear-filter-btn[hidden] { display: none; }
+  .setup-dialog {
+    width: min(94%, calc(var(--container-max) / 2)); max-height: 90dvh;
+    margin: auto; background: var(--bg-paper); color: var(--text-body);
+    border: var(--control-border); padding: var(--space-4); container-type: inline-size;
+  }
+  .setup-dialog::backdrop { background: color-mix(in srgb, var(--ink) 40%, transparent); }
+  .setup-dialog .bean-edit-btns, .setup-row {
+    display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center;
+  }
+  .setup-dialog button, .setup-row button, .bean-open { min-height: var(--control-h-touch); }
+  .bean-dialog-heading, .bean-dialog-footer {
+    display: flex; align-items: center; gap: var(--space-2);
+  }
+  .bean-dialog-heading { justify-content: space-between; margin-bottom: var(--space-3); }
+  .bean-dialog-heading .form-title { margin: 0; text-wrap: balance; }
+  .bean-dialog-heading button, .bean-dialog-footer button {
+    border: var(--control-border); border-radius: var(--radius);
+    padding: var(--space-2) var(--space-3); font: var(--fs-control) var(--font-number);
+    letter-spacing: normal; white-space: nowrap; background: var(--bg-paper); color: var(--text-body);
+  }
+  .bean-dialog-heading button:hover, .bean-dialog-footer button:hover { background: var(--fill-hover); }
+  .bean-dialog-footer .bean-del-btn {
+    margin-right: auto; color: var(--color-danger); border-color: currentColor; background: var(--bg-danger);
+  }
+  .bean-dialog-footer .bean-del-btn:hover { color: var(--bg-paper); background: var(--color-danger); border-color: var(--color-danger); }
+  .bean-dialog-footer .bean-save-btn { background: var(--accent); border-color: var(--accent); color: var(--bg-paper); }
+  .bean-dialog-footer .bean-save-btn:hover { background: var(--text-body); border-color: var(--text-body); }
+  @container (width < 640px) {
+    .bean-dialog-heading button, .bean-dialog-footer button { padding-inline: var(--pad-segment-x); }
+  }
+  .setup-dialog label, .grind-fields label { color: var(--text-body); font-size: var(--fs-label); }
+  .setup-grid { display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap:var(--space-3); }
+  .setup-wide { grid-column:1/-1; }
+  .setup-dialog input, .setup-dialog select, .grind-fields input, .grind-fields select {
+    display:block; width:100%; min-width:0; min-height:var(--control-h-touch);
+    padding:var(--space-2); border:var(--control-border); border-radius:var(--radius);
+    color:var(--ink); background:var(--bg); font:var(--fs-body) var(--font-number);
+  }
+  .setup-dialog summary, .grind-fields summary, .bean-open {
+    color:var(--accent); cursor:pointer; padding-block:var(--space-2); min-height:var(--control-h-touch);
+  }
+  .bean-open { background:transparent; border:0; text-align:left; overflow-wrap:anywhere; flex:1; }
+  .bean-open:hover, .bean-open:focus-visible { text-decoration:underline; }
+  .setup-block { margin-top:var(--space-3); border-top:var(--control-border); padding-top:var(--space-3); }
+  .setup-hint { font-size:var(--fs-label); line-height:var(--lh-record); color:var(--text-body); }
+  .grind-fields .temperature-segments { height:var(--control-h-touch); margin-block:var(--space-2); }
+  .grind-fields [hidden], .setup-dialog [hidden] { display:none; }
+  .grind-summary { grid-column:1/-1; overflow-wrap:anywhere; white-space:pre-wrap; }
+  @container (width < 640px) {
+    .setup-grid, .setup-dialog .bean-edit-grid {grid-template-columns:minmax(0,1fr);}
+  }
+  .management-links { display: grid; gap: var(--space-2); }
+  .management-links button {
+    background: var(--bg-paper); color: var(--text-strong); border: var(--control-border);
+    border-radius: var(--radius); padding: var(--space-3); text-align: left;
+    font: inherit; cursor: pointer; min-height: var(--control-h-touch);
+  }
+  .management-links button:hover { background: var(--fill-hover); }
+  .management-links button::after { content: '→'; float: right; color: var(--accent); }
+  #view-add { container: brew-form / inline-size; }
+  @container brew-form (width < 640px) {
+    #view-add .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #view-add .form-field { min-width: 0; }
+    #view-add .temperature-segments { height: var(--control-h-touch); }
+    #view-add .form-field:has(.temperature-segments) { grid-column: 1 / -1; }
+  }
   .temperature-segments {
     box-sizing: border-box; display: flex; height: var(--control-height); padding: 0;
     border: var(--control-border); border-radius: var(--control-radius); overflow: hidden;
   }
-  .list-toolbar .temperature-segment {
-    position: relative; display: block; flex: 0 0 calc(100% / 3); min-width: 0; box-sizing: border-box;
+  .temperature-segments .temperature-segment {
+    position: relative; display: block; flex: 1 1 0; min-width: 0; box-sizing: border-box;
     margin: 0; padding: 0; cursor: pointer;
   }
   .temperature-segment + .temperature-segment { border-left: var(--border) solid var(--line); }
-  .list-toolbar .temperature-segment input {
+  .temperature-segments .temperature-segment input {
     position: absolute; width: 1px; height: 1px; opacity: 0; margin: 0; padding: 0;
   }
-  .list-toolbar .temperature-segment span {
+  .temperature-segments .temperature-segment span {
     display: flex; align-items: center; justify-content: center; gap: var(--gap-label);
     height: 100%; min-height: 0; min-width: 0; padding: var(--segment-padding);
     color: var(--ink-light); background: transparent;
     font: 400 var(--control-font) var(--font-number);
-    letter-spacing: normal; white-space: nowrap;
+    text-transform: none; letter-spacing: normal; white-space: nowrap;
   }
-  #filter-hi-hot + span::before, #filter-hi-iced + span::before {
+  #f-hi-hot + span::before, #filter-hi-hot + span::before, #f-hi-iced + span::before, #filter-hi-iced + span::before {
     content: ''; display: block; width: var(--color-dot); height: var(--color-dot); flex: 0 0 var(--color-dot); border-radius: 50%;
   }
-  #filter-hi-hot + span::before { background: var(--dot-hot); }
-  #filter-hi-iced + span::before { background: var(--dot-iced); }
+  #f-hi-hot + span::before, #filter-hi-hot + span::before { background: var(--dot-hot); }
+  #f-hi-iced + span::before, #filter-hi-iced + span::before { background: var(--dot-iced); }
   .temperature-segment:hover span { background: var(--hover); }
   .temperature-segment input:checked + span { background: var(--ink); color: var(--bg); }
   .temperature-segment input:focus-visible + span { outline: var(--focus-ring) solid var(--accent); outline-offset: var(--focus-inset); }
@@ -663,7 +729,7 @@
     padding: var(--segment-padding); border: var(--control-border);
     border-radius: var(--control-radius); background: transparent; color: var(--ink-light);
     font: 400 var(--control-font) var(--font-number);
-    letter-spacing: normal; white-space: nowrap; cursor: pointer;
+    text-transform: none; letter-spacing: normal; white-space: nowrap; cursor: pointer;
   }
   .star-filter-btn .filter-star { color: var(--accent-light); }
   .star-filter-btn.on { background: var(--ink); color: var(--bg); }
@@ -831,8 +897,7 @@
     <button type="button" id="accounts-button" class="add-btn manage-btn" hidden onclick="coffeeAuth.showAccounts()">家庭帳號</button>
     <button type="button" class="add-btn manage-btn" onclick="coffeeAuth.showPassword()">變更密碼</button>
     <button type="button" class="add-btn manage-btn" onclick="coffeeAuth.logout(this)">登出</button>
-    <button class="add-btn manage-btn" onclick="showBeans()">豆款管理</button>
-    <button class="add-btn manage-btn" onclick="showDrippers()">濾杯管理</button>
+    <button type="button" class="add-btn manage-btn" onclick="setView('view-management')">管理</button>
     <button class="add-btn" onclick="showAdd()">+ 加入紀錄</button>
   </div>
 </header>
@@ -963,7 +1028,7 @@
       <div class="form-grid">
         <div class="form-field" style="grid-column: span 2">
           <label>咖啡豆</label>
-          <select id="f-beans">
+          <select id="f-beans" onchange="selectBeanProfile()">
             <option value="">— 選擇豆款 —</option>
           </select>
         </div>
@@ -977,16 +1042,39 @@
           <input type="number" id="f-bean-weight" step="0.1" placeholder="1.0">
         </div>
         <div class="form-field">
-          <label>研磨度</label>
-          <input type="number" id="f-grind" step="0.1" placeholder="1.0">
+          <label id="brew-temperature-label">溫度</label>
+          <div class="temperature-segments" role="radiogroup" aria-labelledby="brew-temperature-label">
+            <label class="temperature-segment">
+              <input type="radio" name="brew-temperature" id="f-hi-hot" value="H" checked onchange="setBrewTemperature(this.value)">
+              <span>Hot</span>
+            </label>
+            <label class="temperature-segment">
+              <input type="radio" name="brew-temperature" id="f-hi-iced" value="I" onchange="setBrewTemperature(this.value)">
+              <span>Iced</span>
+            </label>
+          </div>
         </div>
-        <div class="form-field">
-          <label>H / I</label>
-          <select id="f-hi" onchange="applyHotIceDefault()">
-            <option value="H">H（熱）</option>
-            <option value="I">I（冰）</option>
-          </select>
+      </div>
+      <div class="setup-block grind-fields" id="grind-fields">
+        <div class="setup-grid">
+          <label id="profile-label" class="setup-wide" hidden>這次使用的豆子<select id="f-profile" onchange="applyProfile(this.value)"></select></label>
+          <div class="setup-wide">
+            <span class="setup-hint" id="grind-heading">研磨來源（選填）</span>
+            <div class="temperature-segments" role="radiogroup" aria-labelledby="grind-heading">
+              <label class="temperature-segment"><input type="radio" name="grinding" id="g-self" onchange="changeSource('self')"><span>自己磨</span></label>
+              <label class="temperature-segment"><input type="radio" name="grinding" id="g-shop" onchange="changeSource('shop')"><span>商家代磨</span></label>
+              <label class="temperature-segment"><input type="radio" name="grinding" id="g-other" onchange="changeSource('other')"><span>其他</span></label>
+            </div>
+          </div>
+          <label id="machine-label">磨豆機<select id="f-machine" onchange="changeMachine()"></select></label>
+          <label id="shop-label" hidden>代磨商家<input id="f-shop" maxlength="100" placeholder="店名（選填）"></label>
+          <label><span id="setting-label">研磨設定</span><input id="f-grind" maxlength="48" placeholder="例如 24 或 2.1.0"></label>
         </div>
+        <div class="setup-row"><button type="button" class="bean-edit-btn" id="quick-machine" onclick="editMachine()">＋ 新增磨豆機</button></div>
+        <details id="grind-advanced"><summary>主觀粗細與研磨備註</summary>
+          <div class="setup-grid"><label>主觀粗細<select id="f-degree"><option value="">未記錄</option><option>極細</option><option>細</option><option>中細</option><option>中</option><option>中粗</option><option>粗</option><option>極粗</option></select></label>
+          <label>研磨備註<input id="f-grind-note" maxlength="500" placeholder="例如，比上次粗一點"></label></div>
+        </details>
       </div>
     </div>
 
@@ -1058,9 +1146,28 @@
   </div>
 
 
+  <div id="view-management" class="view">
+    <button class="back-btn" onclick="showList()">← 返回列表</button>
+    <div class="form-title">管理</div>
+    <div class="management-links">
+      <button type="button" onclick="showBeans()">豆款管理</button>
+      <button type="button" onclick="showDrippers()">濾杯管理</button>
+      <button type="button" onclick="showMachines()">磨豆機管理</button>
+    </div>
+  </div>
+
+  <div class="view" id="view-machines">
+    <button class="back-btn" onclick="setView('view-management')">← 返回管理</button>
+    <div class="form-title">磨豆機管理</div>
+    <div class="form-section accent-border">
+      <button class="add-btn" id="new-machine" onclick="editMachine()">＋ 新增磨豆機</button>
+      <div id="machine-list"></div>
+    </div>
+  </div>
+  <dialog class="setup-dialog" id="machine-dialog" aria-labelledby="machine-title"></dialog>
   <!-- BEANS VIEW -->
   <div id="view-beans" class="view">
-    <button class="back-btn" onclick="showList()">← 返回列表</button>
+    <button class="back-btn" onclick="setView('view-management')">← 返回管理</button>
     <div class="form-title">豆款管理</div>
     <div class="form-section accent-border">
       <div class="form-section-title">新增豆款</div>
@@ -1088,7 +1195,7 @@
   </div>
 
   <div id="view-drippers" class="view">
-    <button class="back-btn" onclick="showList()">← 返回列表</button>
+    <button class="back-btn" onclick="setView('view-management')">← 返回管理</button>
     <div class="form-title">濾杯管理</div>
     <form class="form-section accent-border" onsubmit="saveDripper(event)">
       <div class="form-section-title" id="dripper-form-title">新增濾杯</div>

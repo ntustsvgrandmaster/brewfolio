@@ -62,7 +62,9 @@ MCP 同時支援主檔 `process`／`roast_level` 的獨立條件，影響全部�
 | dripper_id | 可空；有填時必須是有效濾杯 ID。V004 套用後舊紀錄為 NULL，可從詳情補記。列表和詳情以 `dripper_name`、`dripper_material` 回傳主檔欄位。 |
 | H_I | 必填，H＝熱飲，I＝冰飲。不是手沖、摩卡壺等沖煮器具分類。 |
 | bean_weight | 咖啡粉重量，g，可空；有填時必須大於 0。 |
-| grind | 個人原始研磨刻度，可空；有填時為非負有限數值，不設通用器具刻度上限，僅受 MySQL FLOAT 儲存範圍限制。 |
+| grind | 原始設定 VARCHAR(48)，可空，保留 0、2.1.0 或手沖用等文字。 |
+| legacy_grind | V008 遷移前的 FLOAT，僅保留供核對。 |
+| grinding | 本杯研磨快照，含 source（self/shop/other）、grinder、shop、degree、note。NULL 表示未記錄。 |
 | water_vol | 總注水量，ml，可空；有填時為正整數，不含冰塊。 |
 | water_temp | 注水溫度，°C，可空；有填時為 1～100 的整數，依目前一般沖煮表單範圍驗證。 |
 | ice_vol | 冰塊重量，g，可空；有填時為非負整數。MCP 介面名稱為 **ice_weight_g**。現有 API 保留 ice_vol。 |
@@ -143,3 +145,12 @@ MCP 將五項感官分數放在 sensory，保留 NULL；starred 與 is_finished 
 ## 個人紀錄編號與內部 ID
 
 `users.next_brew_number` 是每位使用者的下一個紀錄編號，與新增沖煮交易一起更新。`source_brew_id` 繼續存內部 primary key；API／MCP 詳情的 `source_display_number` 是經相同擁有者關聯查出的來源顯示編號，不是新增的外鍵。MCP 以 `search_brews({"display_number":N})` 解析使用者說的 #N，再用回傳的 `id` 讀取／比較。遷移與驗證指令見 [個人編號](brew-numbering.md)。
+
+## V008 研磨與豆款詳情
+
+停止寫入並備份後執行 `npm run db:migrate`，再啟動新版 API 與 MCP。舊數值轉成文字，不推測來源或器材。原本 FLOAT 未保留的尾端零無法還原。
+
+- `users.grinders` 儲存 revision 與 items。第一台為常用，最多 30 台。GET /api/grinders 讀取本人清單，PUT 以相同 revision 更新，過期時回傳 409。
+- `myBeans.details` 儲存烘焙日、開封日、手動剩餘克數、包裝風味和最多 20 組 profiles。第一組是預設，日期與庫存屬於豆款整體。分裝設定沒有獨立庫存。編輯豆款未提供 details 時保留原值。
+- 再煮優先複製已記錄的研磨快照。舊杯只有刻度時保留未知來源，完全沒有研磨資料時新杯可帶入豆款預設。編輯不連動其他杯的研磨資料。
+- MCP 的 parameters.grind_setting 為字串或 null，差異只比較原始文字。grinding.adjustable 對自己磨、商家代磨、其他或未知分別為 true、false、null。器材識別相同不保證刀盤或校正相同。

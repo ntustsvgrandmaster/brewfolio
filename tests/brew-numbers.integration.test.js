@@ -64,7 +64,7 @@ test('真實 DB 個人編號：舊資料補號、重跑、並行、刪除、回�
       return pool.query(sql, params);
     } };
     await assert.rejects(migrate(interrupted), { code: 'TEST_INTERRUPTION' });
-    assert.deepEqual(await migrate(pool), ['V007']);
+    assert.deepEqual(await migrate(pool), ['V007','V008']);
     assert.deepEqual(await migrate(pool), []);
     const [rows] = await pool.query('SELECT id,display_number FROM brews ORDER BY id');
     assert.deepEqual(rows.map(r => [r.id, r.display_number]), [[44,1],[90046,1],[90047,2],[90048,3]]);

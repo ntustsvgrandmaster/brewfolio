@@ -50,6 +50,15 @@ test('套用 V007 編號後，尚未套用 OAuth V006 的帳號仍可建立、�
   const registered=await call('/auth/register',{username:'new.member',display_name:'新成員',password,confirm_password:password});
   cookie=registered.cookie.split(';')[0]; csrf=registered.data.csrf_token;
   const bean=(await call('/beans',{beans_name:'自己的豆款'})).data.id;
+  const legacyBeans=(await call('/beans',undefined,'GET')).data;
+  assert.equal(legacyBeans[0].details_available,false);
+  await call(`/beans/${bean}`,{beans_name:'更新豆款'},'PUT');
+  const [legacy]=await pool.query("INSERT INTO brews (owner_id,display_number,bean_id,H_I,grind) VALUES (?,99,?,'H',0)",[registered.data.user.id,bean]);
+  const before=(await call(`/brews/${legacy.insertId}`,undefined,'GET')).data;
+  assert.equal(before.grinding,null);
+  assert.equal(before.grind,0);
+  const upgrade=migrations().find(m=>m.version==='V008');
+  for(const sql of upgrade.sql.replace(/^\s*--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean)) await pool.query(sql);
   const dripper=(await call('/drippers',{name:'自己的濾杯'})).data.id;
   const brew={H_I:'H',bean_id:bean,dripper_id:dripper,bean_weight:15,water_vol:200};
   const pours=[{pour_order:0,volume_ml:40},{pour_order:1,volume_ml:160}];
@@ -89,13 +98,13 @@ test('真實本機資料庫：遷移、登入、Session、管理員與擁有者�
   const password = 'Local-test-password-123!';
   const setup = { username: 'admin', password, displayName: '管理員', claimLegacy: true };
   await t.test('舊資料遷移不遺失，認領只能初始化一次', async () => {
-    assert.deepEqual(await migrate(conn, true), ['V001','V002','V003','V004','V005','V006','V007']);
+    assert.deepEqual(await migrate(conn, true), ['V001','V002','V003','V004','V005','V006','V007','V008']);
     for (const m of migrations().slice(0,4)) {
       for (const sql of m.sql.replace(/^\s*--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean)) await conn.query(sql);
     }
     await conn.query("INSERT INTO myBeans (beans_name) VALUES ('舊豆款')");
     await conn.query("INSERT INTO drippers (name) VALUES ('舊濾杯')");
-    await conn.query("INSERT INTO brews (bean_id, dripper_id, H_I) VALUES (1, 1, 'H')");
+    await conn.query("INSERT INTO brews (bean_id, dripper_id, H_I, grind) VALUES (1, 1, 'H', 0)");
     await conn.query('INSERT INTO pours (brew_id, pour_order, volume_ml) VALUES (1, 0, 40)');
     // This fixture represents an installation whose earlier migrations are recorded.
     await conn.query('CREATE TABLE schema_migrations (version VARCHAR(10) PRIMARY KEY, description VARCHAR(200), applied_at DATETIME DEFAULT CURRENT_TIMESTAMP)');
@@ -107,7 +116,9 @@ test('真實本機資料庫：遷移、登入、Session、管理員與擁有者�
       return conn.query(sql,params);
     } };
     await assert.rejects(migrate(interrupted), { code: 'TEST_INTERRUPTION' });
-    assert.deepEqual(await migrate(conn), ['V005','V006','V007']);
+    assert.deepEqual(await migrate(conn), ['V005','V006','V007','V008']);
+    const [[legacy]] = await conn.query('SELECT grind,legacy_grind,grinding FROM brews WHERE id=1');
+    assert.deepEqual([legacy.grind,legacy.legacy_grind,legacy.grinding],['0',0,null]);
     assert.deepEqual(await migrate(conn), []);
     await bootstrapAdmin(conn, setup);
     await assert.rejects(bootstrapAdmin(conn, setup), /已建立/);

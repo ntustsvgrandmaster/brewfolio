@@ -122,12 +122,12 @@ test('AC-03/15 歷史檢視包含已用完豆款，快照不能冒充有效主�
 test('AC-10/11/12 詳細配方冰水分開、刻度零有效、缺漏時間保留 null', async t => {
   const client = await connect(t);
   const { brew } = await call(client, 'get_brew', { brew_id: 101 });
-  assert.deepEqual(brew.parameters, { coffee_weight_g: 15, grind_setting: 4, water_volume_ml: 150, water_temperature_c: 92, ice_weight_g: 75 });
+  assert.deepEqual(brew.parameters, { coffee_weight_g: 15, grind_setting: '4', water_volume_ml: 150, water_temperature_c: 92, ice_weight_g: 75 });
   assert.equal(brew.parameters.ice_vol, undefined);
   assert.equal(brew.pours[2].wait_s, null);
   assert.equal(brew.pours.reduce((sum, pour) => sum + pour.volume_ml, 0), 150);
   const zero = await call(client, 'get_brew', { brew_id: 103 });
-  assert.equal(zero.brew.parameters.grind_setting, 0);
+  assert.equal(zero.brew.parameters.grind_setting, '0');
   assert.equal(zero.brew.sensory.aroma, null);
 });
 
@@ -138,7 +138,7 @@ test('AC-13 比較由程式計算右減左，缺值不冒充相同，也不推�
   assert.equal(result.comparison.same_linked_bean, true);
   assert.equal(result.comparison.same_grinder_or_calibration, 'unknown');
   assert.equal(result.comparison.parameters.find(item => item.field === 'water_temperature_c').delta, 2);
-  assert.equal(result.comparison.parameters.find(item => item.field === 'grind_setting').delta, 1);
+  assert.equal(result.comparison.parameters.find(item => item.field === 'grind_setting').delta, null);
   assert.equal(result.comparison.sensory.find(item => item.field === 'aroma').delta, 1);
   assert.equal(result.comparison.sensory.find(item => item.field === 'richness').changed, null);
   assert.equal(result.comparison.pours[2].differences.find(item => item.field === 'wait_s').changed, null);
@@ -326,4 +326,20 @@ test('MCP demo 顯示編號可以解析成內部 ID，來源編號不混用 prim
   assert.equal(detail.brew.source_display_number, 1);
   assert.throws(() => parseSearch({ display_number: 0 }));
   assert.throws(() => parseSearch({ display_number: '2' }));
+});
+
+test('三個 MCP 工具保留代磨原文並標明不可調整，未知來源不作數值比較',async t=>{
+  const fixtures=structuredClone(require('../backend/coffee/demo-data'));
+  Object.assign(fixtures.brews.find(r=>r.id===101),{grind:'2.1.0',grinding:JSON.stringify({source:'shop',shop:'A'})});
+  const client=await connect(t,createDemoRepository(fixtures));
+  const search=await call(client,'search_brews',{});
+  const detail=await call(client,'get_brew',{brew_id:101});
+  const comparison=await call(client,'compare_brews',{left_brew_id:101,right_brew_id:102});
+  for(const row of [search.brews.find(b=>b.id===101),detail.brew,comparison.left]){
+    assert.equal(row.grinding.adjustable,false);
+    assert.equal(row.grinding.shop,'A');
+    assert.equal(row.parameters.grind_setting,'2.1.0');
+  }
+  assert.equal(comparison.right.grinding.adjustable,null);
+  assert.equal(comparison.comparison.parameters.find(p=>p.field==='grind_setting').delta,null);
 });
